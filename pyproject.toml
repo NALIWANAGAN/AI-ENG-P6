@@ -1,0 +1,28 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hybrid-agentic-rag"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "docling>=2.154.0",
+    "llama-index-core>=0.14.26",
+    "llama-index-node-parser-docling>=0.6.0",
+    "llama-index-readers-docling>=0.6.0",
+    "pydantic>=2.14.4",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = ["--import-mode=importlib"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src"]
