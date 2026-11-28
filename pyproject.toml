@@ -8,6 +8,7 @@ version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = [
     "docling>=2.154.0",
+    "liteparse>=2.21.4",
     "llama-index-core>=0.14.26",
     "llama-index-node-parser-docling>=0.6.0",
     "llama-index-readers-docling>=0.6.0",

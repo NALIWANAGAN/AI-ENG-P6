@@ -1223,6 +1223,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "docling" },
+    { name = "liteparse" },
     { name = "llama-index-core" },
     { name = "llama-index-node-parser-docling" },
     { name = "llama-index-readers-docling" },
@@ -1239,6 +1240,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "docling", specifier = ">=2.154.0" },
+    { name = "liteparse", specifier = ">=2.21.4" },
     { name = "llama-index-core", specifier = ">=0.14.26" },
     { name = "llama-index-node-parser-docling", specifier = ">=0.6.0" },
     { name = "llama-index-readers-docling", specifier = ">=0.6.0" },
@@ -1344,6 +1346,21 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/88/db/336c38300e44582752b95842b15a4be8fe656914cf5b02ad1bec53cebceb/latex2mathml-3.81.1.tar.gz", hash = "sha256:c95add0c0fcdecad2d70567e0643050d5ea1149fb2e98a5d5792fb1c8eea2ed5", size = 77475, upload-time = "2026-09-07T19:55:11.037Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/07/30/b8bcfb01a2514cb7554a048ed52883de276e66d757c3cc535a3c29eb9e98/latex2mathml-3.81.1-py3-none-any.whl", hash = "sha256:c337668441b71c819b6733905a8058ba9a9d767bae11a0c5fdacb3aff31361bd", size = 79159, upload-time = "2026-09-07T19:55:09.611Z" },
+]
+
+[[package]]
+name = "liteparse"
+version = "2.21.4"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/1b/c4/8e806fb187f12716ed67d7b94c97c5e4832cc753773a8443e378406221aa/liteparse-2.21.4.tar.gz", hash = "sha256:21622b29d187855fcde9e3bcb742c23a8c4e4e64d65700f40d6ca2ab0f23da48", size = 902588, upload-time = "2026-11-27T22:08:26.87Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d1/4f/e17f0614d7bf33e201bf586cd728f6c40095a3b3a24e8812c9f87f993f0a/liteparse-2.21.4-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:b192b8c520c745c7cf6c460337727d550ae466840f817eb3beed7e3ac6fda6fc", size = 13006279, upload-time = "2026-11-27T22:08:11.945Z" },
+    { url = "https://files.pythonhosted.org/packages/20/d0/6e968804600d41d0b57ab8deacaed5d9db358c331b16dc6a15d00b4910b8/liteparse-2.21.4-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:7b8545c7f2537c03e583825a0200728b706f4b7cc8905e210a025bf904534d21", size = 12306398, upload-time = "2026-11-27T22:08:14.518Z" },
+    { url = "https://files.pythonhosted.org/packages/eb/ed/e7e856a5124d31565ce7e059005e34b2140b3cf903c7e0523df91d9d9c94/liteparse-2.21.4-cp310-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:c4a5947c6cdfe76847822cebf528e4b5c77964367849491b68ef9e2bc4958a8d", size = 13982608, upload-time = "2026-11-27T22:08:16.646Z" },
+    { url = "https://files.pythonhosted.org/packages/af/d9/d7279e5bbcc864ab60c25b6f2bf4f7bbd31a4e0082ccca207bf32eb1273f/liteparse-2.21.4-cp310-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:23671d8f9daf1feaf97f85a32c79f4dc81baa77526a210f80318b20228bb3fc0", size = 14359577, upload-time = "2026-11-27T22:08:18.696Z" },
+    { url = "https://files.pythonhosted.org/packages/f7/c5/c10aa28d33f883da14607787d9e1e711a6b9d27ba5625d66bd24385365b5/liteparse-2.21.4-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:a0806dd717986933616dec6c12a2a78dec4dc8bd097fe687398ca9c1b55016cb", size = 17450791, upload-time = "2026-11-27T22:08:20.901Z" },
+    { url = "https://files.pythonhosted.org/packages/82/85/6ddac7e3b6659fc94f8792a59dd4c26f31220ab87895e10c7a8f9d3a9534/liteparse-2.21.4-cp310-abi3-win_amd64.whl", hash = "sha256:d1fa4b8dfdcdaeb61cd23771b7e55ea7271e98e23edf606a8add9b7b4d306a6b", size = 12440256, upload-time = "2026-11-27T22:08:22.926Z" },
+    { url = "https://files.pythonhosted.org/packages/3c/19/cfbb5dd9bb0fd3b7bfc2e25b0ac0e8c03641005ef8b3ca5fc11c8f11dce3/liteparse-2.21.4-cp310-abi3-win_arm64.whl", hash = "sha256:5e4b40ab4e24ed1354666edcc0398492c6467bbbd31965d40ce0510782a58d13", size = 11689259, upload-time = "2026-11-27T22:08:24.937Z" },
 ]
 
 [[package]]
