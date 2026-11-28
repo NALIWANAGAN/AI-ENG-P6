@@ -3,6 +3,8 @@ from typing import Any
 
 import pymupdf
 
+from chunckings.base import BaseChunker
+from chunckings.md_chunker import MDChunker
 from chunckings.pdf_chunker import PDFChunker
 from chunckings.schema import DocumentChunk, PDFTriage
 from ingestions.loader import FileLoader
@@ -60,6 +62,7 @@ class FactoryChunker:
         """Load file(s) from URL or local path/dir, check file type, triage, and chunk."""
         node_parser = None
         all_chunks: list[DocumentChunk] = []
+        selected: BaseChunker = None
 
         with self.loader.load(path) as loaded_files:
             for loaded in loaded_files:
@@ -75,24 +78,28 @@ class FactoryChunker:
                     elif triage == PDFTriage.DOCLING_TABLE_ONLY:
                         selected = self.docling_table_only
                     else:
-                        # TODO: route to fast PyMuPDF chunker
-                        raise NotImplementedError("FAST_CHUNKING is not implemented yet.")
-
-                    if tokenizer is not None and node_parser is None:
-                        node_parser = selected.chunker(
-                            tokenizer=tokenizer,
-                            max_tokens=max_tokens,
-                            merge_peers=merge_peers,
-                        )
-
-                    chunks = selected.chunk(
-                        chunker=node_parser,
-                        path=loaded.local_path,
-                        source=loaded.source,
-                    )
-                    all_chunks.extend(chunks)
+                        # use md chunker internally convert pdf to md
+                        selected =  MDChunker()
+                
+                if file_type == "md":
+                    selected =  MDChunker()
+                
                 else:
                     # TODO: route other file types here
                     raise ValueError(f"Unsupported file type '{file_type}': {loaded.source}")
+                
+                if tokenizer is not None and node_parser is None:
+                    node_parser = selected.chunker(
+                        tokenizer=tokenizer,
+                        max_tokens=max_tokens,
+                        merge_peers=merge_peers,
+                    )
+                    
+                chunks = selected.chunk(
+                    chunker=node_parser,
+                    path=loaded.local_path,
+                    source=loaded.source,
+                )
+                all_chunks.extend(chunks)
 
         return all_chunks
