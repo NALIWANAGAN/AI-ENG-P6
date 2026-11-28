@@ -22,6 +22,7 @@ from llama_index.core.schema import NodeRelationship, RelatedNodeInfo, TextNode
 from llama_index.node_parser.docling import DoclingNodeParser
 from pydantic import ValidationError
 
+from chunckings.base import BaseChunker
 from chunckings.pdf_chunker import PDFChunker
 from chunckings.schema import AssetMetadata, DocumentChunk, DocumentMetadata
 
@@ -154,22 +155,23 @@ def test_init_does_not_check_path_existence(monkeypatch):
     monkeypatch.setattr(Path, "exists", fail_exists)
 
     chunker = PDFChunker("does/not/exist/report.pdf")
+    assert isinstance(chunker, BaseChunker)
     assert isinstance(chunker.path, Path)
     assert chunker.path == Path("does/not/exist/report.pdf")
-    assert chunker.output_path is None
+    assert chunker.source == str(Path("does/not/exist/report.pdf"))
 
 
-@pytest.mark.parametrize(
-    "output_path,expected",
-    [
-        (None, None),
-        ("out/chunks", Path("out/chunks")),
-        (Path("out/chunks"), Path("out/chunks")),
-    ],
-)
-def test_init_output_path_variants(output_path, expected):
-    chunker = PDFChunker(Path("data/doc.pdf"), output_path=output_path)
-    assert chunker.output_path == expected
+def test_init_with_no_path_and_custom_source():
+    reusable = PDFChunker()
+    assert reusable.path is None
+    assert reusable.source is None
+
+    with_source = PDFChunker(
+        path="tmp/downloaded.pdf",
+        source="https://bucket.example.com/docs/report.pdf",
+    )
+    assert with_source.path == Path("tmp/downloaded.pdf")
+    assert with_source.source == "https://bucket.example.com/docs/report.pdf"
 
 
 @pytest.mark.parametrize(
@@ -183,6 +185,7 @@ def test_init_preserves_urls_as_str(url):
     chunker = PDFChunker(url)
     assert isinstance(chunker.path, str)
     assert chunker.path == url
+    assert chunker.source == url
 
 
 def test_init_forwards_pdf_pipeline_options():
@@ -349,6 +352,25 @@ def test_chunk_default_parser_maps_all_fields(sample_doc, monkeypatch):
     assert "Alpha, Score = 0.95" in chunks[2].embed_text
 
 
+def test_chunk_reusable_instance_with_path_and_source_override(sample_doc, monkeypatch):
+    reusable = PDFChunker()
+    seen_paths: list[Path | str] = []
+
+    def fake_convert(source, *args, **kwargs):
+        seen_paths.append(source)
+        return SimpleNamespace(document=sample_doc)
+
+    monkeypatch.setattr(reusable.converter, "convert", fake_convert)
+
+    url_source = "https://bucket.example.com/docs/a.pdf"
+    chunks_a = reusable.chunk(path=Path("tmp/a.pdf"), source=url_source)
+    chunks_b = reusable.chunk(path=Path("tmp/b.pdf"))
+
+    assert seen_paths == [Path("tmp/a.pdf"), Path("tmp/b.pdf")]
+    assert all(c.metadata.source == url_source for c in chunks_a)
+    assert all(c.metadata.source == str(Path("tmp/b.pdf")) for c in chunks_b)
+
+
 def test_chunk_with_custom_hybrid_chunker(pdf_chunker, sample_doc, monkeypatch):
     parser = pdf_chunker.chunker(
         tokenizer=DummyTokenizer(max_tokens=128),
@@ -404,6 +426,12 @@ def test_chunker_with_pretrained_tokenizer_object(pdf_chunker, monkeypatch):
 # ---------------------------------------------------------------------------
 # Sad Paths
 # ---------------------------------------------------------------------------
+
+
+def test_chunk_raises_value_error_when_no_path_provided():
+    reusable = PDFChunker()
+    with pytest.raises(ValueError, match="Pass a file path to __init__ or chunk()."):
+        reusable.chunk()
 
 
 def test_chunker_raises_value_error_when_tokenizer_is_none(pdf_chunker):

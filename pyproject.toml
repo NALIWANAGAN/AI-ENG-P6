@@ -12,6 +12,8 @@ dependencies = [
     "llama-index-node-parser-docling>=0.6.0",
     "llama-index-readers-docling>=0.6.0",
     "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.3",
+    "pymupdf>=2.2",
 ]
 
 [dependency-groups]

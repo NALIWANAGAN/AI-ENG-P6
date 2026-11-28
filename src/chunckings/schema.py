@@ -1,6 +1,7 @@
 from uuid import UUID
 
 from pydantic import BaseModel, Field
+from enum import Enum
 
 # ====================
 # PDF DOCUMENT
@@ -29,3 +30,10 @@ class DocumentChunk(BaseModel):
     metadata: DocumentMetadata
     asset_metadata: AssetMetadata | None = Field(default=None, description="Use only for image & scanned table assets.")
     
+    
+class PDFTriage(str, Enum):
+    """Use as triage for pdf file whether elements: table or image are found"""
+    FAST_CHUNKING = "fast_chunking" # no table or image in pdf
+    DOCLING_TABLE_ONLY = "pdf_table_only"
+    DOCLING_IMAGE_ONLY = "pdf_image_only"
+    DOCLING_IMAGE_TABLE = "pdf_image_table"

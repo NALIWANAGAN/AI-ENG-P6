@@ -14,22 +14,24 @@ from llama_index.core.schema import BaseNode, MetadataMode
 from llama_index.node_parser.docling import DoclingNodeParser
 from llama_index.readers.docling import DoclingReader
 
+from chunckings.base import BaseChunker
 from chunckings.schema import AssetMetadata, DocumentChunk, DocumentMetadata
 
 _TABLE_LABELS = {DocItemLabel.TABLE.value}
 _IMAGE_LABELS = {DocItemLabel.PICTURE.value, DocItemLabel.CHART.value}
 
 
-class PDFChunker:
+class PDFChunker(BaseChunker):
     """Convert and chunk a PDF document into ``list[DocumentChunk]``."""
 
     def __init__(
         self,
-        path: Path | str,
-        output_path: Path | str | None = None,
+        path: Path | str | None = None,
         do_ocr: bool = False,
         do_tbl_structure: bool = True,
+        source: str | None = None,
     ):
+        super().__init__(path=path, source=source)
         opts = PdfPipelineOptions(
             do_ocr=do_ocr,
             do_table_structure=do_tbl_structure,
@@ -38,34 +40,41 @@ class PDFChunker:
             format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=opts)}
         )
 
-        self.path: Path | str = (
+
+    def chunk(
+        self,
+        chunker: DoclingNodeParser | None = None,
+        path: Path | str | None = None,
+        source: str | None = None,
+    ) -> list[DocumentChunk]:
+        target_path = (
             path
-            if isinstance(path, str) and path.startswith(("http://", "https://"))
-            else Path(path)
+            if path is not None
+            else self.path
         )
-        self.output_path: Path | None = (
-            Path(output_path) if output_path is not None else None
-        )
+        if target_path is None:
+            raise ValueError("Pass a file path to __init__ or chunk().")
 
-
-    def chunk(self, chunker: DoclingNodeParser | None = None) -> list[DocumentChunk]:
         reader = DoclingReader(
             doc_converter=self.converter,
             export_type=DoclingReader.ExportType.JSON,
         )
 
-        docs = reader.load_data(self.path)
+        docs = reader.load_data(target_path)
         node_parser = chunker or DoclingNodeParser()
         nodes = node_parser.get_nodes_from_documents(docs)
 
-        source = str(self.path)[:500]
+        resolved_source = source if source is not None else (
+            self.source if path is None and self.source is not None else str(target_path)
+        )
+        doc_source = resolved_source[:500]
         chunks: list[DocumentChunk] = []
         asset_counter = 0
 
         for node in nodes:
             chunk, asset_counter = self._node_to_chunk(
                 node=node,
-                source=source,
+                source=doc_source,
                 asset_counter=asset_counter,
             )
             chunks.append(chunk)
