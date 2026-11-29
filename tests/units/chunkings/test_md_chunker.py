@@ -7,20 +7,13 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import pymupdf
 import pytest
+import tiktoken
 from llama_index.core.ingestion import IngestionPipeline
 from llama_index.core.schema import NodeRelationship, RelatedNodeInfo, TextNode
-from transformers import AutoTokenizer
 
 from chunckings.base import BaseChunker
 from chunckings.md_chunker import MDChunker
 from chunckings.schema import DocumentChunk
-
-
-class DummyTokenizer:
-    """Offline word-based tokenizer matching AutoTokenizer.encode interface."""
-
-    def encode(self, text: str) -> list[int]:
-        return list(range(len(text.split())))
 
 
 @pytest.fixture
@@ -77,6 +70,8 @@ def test_init_defaults_and_source_override():
     reusable = MDChunker()
     assert reusable.path is None
     assert reusable.source is None
+    assert isinstance(reusable.tokenizer, tiktoken.Encoding)
+    assert reusable.tokenizer.name == "cl100k_base"
 
     with_source = MDChunker(
         path="tmp/downloaded.md",
@@ -114,18 +109,6 @@ def test_chunk_return_type_matches_annotation(sample_md_file):
     assert isinstance(result, list)
     assert len(result) > 0
     assert all(isinstance(item, DocumentChunk) for item in result)
-
-
-def test_chunker_return_type_matches_annotation(md_chunker, monkeypatch):
-    assert get_type_hints(MDChunker.chunker)["return"] is AutoTokenizer
-
-    fake_tok = MagicMock(spec=AutoTokenizer)
-    monkeypatch.setattr(
-        "chunckings.md_chunker.AutoTokenizer.from_pretrained",
-        MagicMock(return_value=fake_tok),
-    )
-    result = md_chunker.chunker(tokenizer="BAAI/bge-small-en-v1.5")
-    assert isinstance(result, AutoTokenizer)
 
 
 def test_helper_return_types_match_annotations(md_chunker):
@@ -237,34 +220,19 @@ def test_chunk_reusable_instance_with_path_and_source_override(
     assert all(c.metadata.source == str(file_b) for c in chunks_b)
 
 
-def test_chunk_splits_long_markdown_using_custom_tokenizer(md_chunker, tmp_path):
+def test_chunk_splits_long_markdown_using_tiktoken(md_chunker, tmp_path):
     long_md = tmp_path / "long.md"
     sentences = " ".join(f"Sentence number {i} has several words." for i in range(40))
     long_md.write_text(f"# Long Section\n\n{sentences}\n", encoding="utf-8")
 
     chunks = md_chunker.chunk(
-        chunker=DummyTokenizer(),
         path=long_md,
-        chunk_size=30,
-        chunk_overlap=5,
+        chunk_size=100,
+        chunk_overlap=10,
     )
 
     assert len(chunks) > 1
     assert all(isinstance(c, DocumentChunk) for c in chunks)
-
-
-def test_chunker_loads_tokenizer_from_pretrained(md_chunker, monkeypatch):
-    fake_tok = MagicMock(name="AutoTokenizer")
-    mock_from_pretrained = MagicMock(return_value=fake_tok)
-    monkeypatch.setattr(
-        "chunckings.md_chunker.AutoTokenizer.from_pretrained",
-        mock_from_pretrained,
-    )
-
-    result = md_chunker.chunker(tokenizer="BAAI/bge-small-en-v1.5")
-
-    mock_from_pretrained.assert_called_once_with("BAAI/bge-small-en-v1.5")
-    assert result is fake_tok
 
 
 # ---------------------------------------------------------------------------
@@ -275,20 +243,6 @@ def test_chunker_loads_tokenizer_from_pretrained(md_chunker, monkeypatch):
 def test_chunk_raises_value_error_when_no_path_provided(md_chunker):
     with pytest.raises(ValueError, match="Provide a file path."):
         md_chunker.chunk()
-
-
-def test_chunker_raises_value_error_when_tokenizer_is_none(md_chunker):
-    with pytest.raises(ValueError, match="Pass your model's tokenizer."):
-        md_chunker.chunker(tokenizer=None)
-
-
-def test_chunker_propagates_tokenizer_load_error(md_chunker, monkeypatch):
-    monkeypatch.setattr(
-        "chunckings.md_chunker.AutoTokenizer.from_pretrained",
-        MagicMock(side_effect=OSError("Model not found")),
-    )
-    with pytest.raises(OSError, match="Model not found"):
-        md_chunker.chunker(tokenizer="nonexistent/model-id")
 
 
 def test_chunk_raises_file_not_found_for_missing_md(md_chunker, tmp_path):

@@ -1,23 +1,45 @@
 from pathlib import Path
-from typing import Any
 
 import pymupdf
+from llama_index.embeddings.huggingface import HuggingFaceEmbedding
 
 from chunckings.base import BaseChunker
 from chunckings.md_chunker import MDChunker
 from chunckings.pdf_chunker import PDFChunker
 from chunckings.schema import DocumentChunk, PDFTriage
+from chunckings.txt_chunker import TXTChunker
 from ingestions.loader import FileLoader
 
 
 class FactoryChunker:
-    def __init__(self):
+    def __init__(self, max_tokens: int = 512, merge_peers: bool = True):
         self.loader = FileLoader()
         # Load the heavy Docling models once so they are reused across ingestions
-        self.docling_image_table = PDFChunker(do_ocr=True, do_tbl_structure=True)
-        self.docling_image_only = PDFChunker(do_ocr=True, do_tbl_structure=False)
-        self.docling_table_only = PDFChunker(do_ocr=False, do_tbl_structure=True)
+        self.docling_image_table = PDFChunker(
+            do_ocr=True,
+            do_tbl_structure=True,
+            max_tokens=max_tokens,
+            merge_peers=merge_peers,
+        )
+        self.docling_image_only = PDFChunker(
+            do_ocr=True,
+            do_tbl_structure=False,
+            max_tokens=max_tokens,
+            merge_peers=merge_peers,
+        )
+        self.docling_table_only = PDFChunker(
+            do_ocr=False,
+            do_tbl_structure=True,
+            max_tokens=max_tokens,
+            merge_peers=merge_peers,
+        )
         self.md_chunker = MDChunker()
+        self.txt_chunker = TXTChunker(
+            semantic_chunker=HuggingFaceEmbedding(
+                model_name="sentence_transformers/BAAI/bge-small-en-v1.5", # 512 token
+                device="cpu"
+            )
+        )
 
     def detect_file_type(self, file: Path | str) -> str:
         """Detect file type from extension."""
@@ -53,15 +75,8 @@ class FactoryChunker:
             return PDFTriage.DOCLING_TABLE_ONLY
         return PDFTriage.FAST_CHUNKING
 
-    def factory_chunker(
-        self,
-        path: Path | str,
-        tokenizer: str | Any | None = None,
-        max_tokens: int = 512,
-        merge_peers: bool = True,
-    ) -> list[DocumentChunk]:
+    def factory_chunker(self, path: Path | str) -> list[DocumentChunk]:
         """Load file(s) from URL or local path/dir, check file type, triage, and chunk."""
-        parsers: dict[type[BaseChunker], Any] = {}
         all_chunks: list[DocumentChunk] = []
 
         with self.loader.load(path) as loaded_files:
@@ -82,23 +97,13 @@ class FactoryChunker:
                         selected = self.md_chunker
                 elif file_type in ("md", "markdown"):
                     selected = self.md_chunker
+                elif file_type == "txt":
+                    selected = self.txt_chunker
                 else:
                     # TODO: route other file types here
                     raise ValueError(f"Unsupported file type '{file_type}': {loaded.source}")
 
-                node_parser = None
-                if tokenizer is not None:
-                    chunker_type = type(selected)
-                    if chunker_type not in parsers:
-                        parsers[chunker_type] = selected.chunker(
-                            tokenizer=tokenizer,
-                            max_tokens=max_tokens,
-                            merge_peers=merge_peers,
-                        )
-                    node_parser = parsers[chunker_type]
-
                 chunks = selected.chunk(
-                    chunker=node_parser,
                     path=loaded.local_path,
                     source=loaded.source,
                 )

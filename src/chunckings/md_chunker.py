@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
+import tiktoken
 from llama_index.core import Document
 from llama_index.core.ingestion import IngestionPipeline
 from llama_index.core.node_parser import MarkdownNodeParser, SentenceSplitter
@@ -10,7 +11,6 @@ from llama_index.core.node_parser.text.sentence import CHUNKING_REGEX
 from llama_index.core.node_parser.text.utils import split_by_regex
 from llama_index.core.schema import BaseNode, MetadataMode
 from liteparse.parser import LiteParse
-from transformers import AutoTokenizer
 
 from chunckings.base import BaseChunker
 from chunckings.schema import DocumentChunk, DocumentMetadata
@@ -24,10 +24,10 @@ class MDChunker(BaseChunker):
             image_mode="off",
             ocr_enabled=False,
         )
+        self.tokenizer = tiktoken.get_encoding("cl100k_base")
 
     def chunk(
         self,
-        chunker: AutoTokenizer | None = None,
         path: Path | str | None = None,
         source: str | None = None,
         chunk_size: int = 450,
@@ -59,7 +59,6 @@ class MDChunker(BaseChunker):
             },
         )
         nodes = self._pipeline(
-            tokenizer=chunker,
             chunk_size=chunk_size,
             chunk_overlap=chunk_overlap
         ).run(documents=[doc])
@@ -72,22 +71,15 @@ class MDChunker(BaseChunker):
             )
             chunks.append(chunk)
 
+        # properly link metadata prev/next node to correct node
+        # so the first prev node[0] will equal to None,
+        # and the first next node[0] will equal to the next node
+        # None  <--  [ A ]  <-->  [ B ]  <-->  [ C ]  -->  None
         for i, chunk in enumerate(chunks):
             chunk.metadata.prev_id = chunks[i - 1].id if i > 0 else None
             chunk.metadata.next_id = chunks[i + 1].id if i < len(chunks) - 1 else None
 
         return chunks
-
-    def chunker(
-        self,
-        tokenizer: str | None = None,
-        max_tokens: int = 512,
-        merge_peers: bool = True,
-    ) -> AutoTokenizer:
-        """Uses the embedding model's tokenizer so chunks never silently truncate."""
-        if tokenizer is None:
-            raise ValueError("Pass your model's tokenizer.")
-        return AutoTokenizer.from_pretrained(tokenizer)
 
 
     def _node_to_chunk(
@@ -139,7 +131,6 @@ class MDChunker(BaseChunker):
 
     def _pipeline(
         self,
-        tokenizer: AutoTokenizer | None = None,
         chunk_size: int = 450,
         chunk_overlap: int = 50,
     ) -> IngestionPipeline:
@@ -149,7 +140,7 @@ class MDChunker(BaseChunker):
                 SentenceSplitter(
                     chunk_size=chunk_size,
                     chunk_overlap=chunk_overlap,
-                    tokenizer=tokenizer.encode if tokenizer else None,
+                    tokenizer=self.tokenizer.encode,
                     chunking_tokenizer_fn=split_by_regex(CHUNKING_REGEX),
                 )
             ]

@@ -7,8 +7,9 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import pytest
 
+from docling.chunking import HybridChunker
 from docling.datamodel.base_models import InputFormat
-from docling_core.transforms.chunker.tokenizer.base import BaseTokenizer
+from docling_core.transforms.chunker.tokenizer.openai import OpenAITokenizer
 from docling_core.types.doc.base import BoundingBox, CoordOrigin
 from docling_core.types.doc.document import (
     DoclingDocument,
@@ -25,21 +26,6 @@ from pydantic import ValidationError
 from chunckings.base import BaseChunker
 from chunckings.pdf_chunker import PDFChunker
 from chunckings.schema import AssetMetadata, DocumentChunk, DocumentMetadata
-
-
-class DummyTokenizer(BaseTokenizer):
-    """Offline tokenizer for deterministic unit tests."""
-
-    max_tokens: int = 512
-
-    def count_tokens(self, text: str) -> int:
-        return len(text.split())
-
-    def get_max_tokens(self) -> int:
-        return self.max_tokens
-
-    def get_tokenizer(self):
-        return lambda text: len(text.split())
 
 
 @pytest.fixture
@@ -188,11 +174,23 @@ def test_init_preserves_urls_as_str(url):
     assert chunker.source == url
 
 
-def test_init_forwards_pdf_pipeline_options():
-    chunker = PDFChunker("sample.pdf", do_ocr=True, do_tbl_structure=False)
+def test_init_forwards_pdf_pipeline_and_hybrid_chunker_options():
+    chunker = PDFChunker(
+        "sample.pdf",
+        do_ocr=True,
+        do_tbl_structure=False,
+        max_tokens=256,
+        merge_peers=False,
+    )
     pdf_option = chunker.converter.format_to_options[InputFormat.PDF]
     assert pdf_option.pipeline_options.do_ocr is True
     assert pdf_option.pipeline_options.do_table_structure is False
+
+    assert isinstance(chunker.node_parser, DoclingNodeParser)
+    assert isinstance(chunker.node_parser.chunker, HybridChunker)
+    assert isinstance(chunker.node_parser.chunker.tokenizer, OpenAITokenizer)
+    assert chunker.node_parser.chunker.max_tokens == 256
+    assert chunker.node_parser.chunker.merge_peers is False
 
 
 # ---------------------------------------------------------------------------
@@ -215,13 +213,6 @@ def test_chunk_return_type_matches_annotation(pdf_chunker, sample_doc, monkeypat
     assert isinstance(result, list)
     assert len(result) > 0
     assert all(isinstance(item, DocumentChunk) for item in result)
-
-
-def test_chunker_return_type_matches_annotation(pdf_chunker):
-    assert get_type_hints(PDFChunker.chunker)["return"] is DoclingNodeParser
-
-    result = pdf_chunker.chunker(tokenizer=DummyTokenizer(max_tokens=128))
-    assert isinstance(result, DoclingNodeParser)
 
 
 def test_helper_return_types_match_annotations(pdf_chunker):
@@ -298,7 +289,7 @@ def test_helper_return_types_match_annotations(pdf_chunker):
 
 def test_chunk_default_parser_maps_all_fields(sample_doc, monkeypatch):
     source_url = "https://example.com/Ann Frank.pdf"
-    chunker = PDFChunker(source_url)
+    chunker = PDFChunker(source_url, merge_peers=False)
     monkeypatch.setattr(
         chunker.converter,
         "convert",
@@ -352,6 +343,22 @@ def test_chunk_default_parser_maps_all_fields(sample_doc, monkeypatch):
     assert "Alpha, Score = 0.95" in chunks[2].embed_text
 
 
+def test_chunk_merges_peers_when_enabled(sample_doc, monkeypatch):
+    chunker = PDFChunker("docs/paper.pdf", max_tokens=512, merge_peers=True)
+    monkeypatch.setattr(
+        chunker.converter,
+        "convert",
+        lambda *args, **kwargs: SimpleNamespace(document=sample_doc),
+    )
+
+    chunks = chunker.chunk()
+
+    assert len(chunks) == 1
+    assert isinstance(chunks[0], DocumentChunk)
+    assert "First paragraph" in (chunks[0].content or "")
+    assert "Second paragraph" in (chunks[0].content or "")
+
+
 def test_chunk_reusable_instance_with_path_and_source_override(sample_doc, monkeypatch):
     reusable = PDFChunker()
     seen_paths: list[Path | str] = []
@@ -371,58 +378,6 @@ def test_chunk_reusable_instance_with_path_and_source_override(sample_doc, monke
     assert all(c.metadata.source == str(Path("tmp/b.pdf")) for c in chunks_b)
 
 
-def test_chunk_with_custom_hybrid_chunker(pdf_chunker, sample_doc, monkeypatch):
-    parser = pdf_chunker.chunker(
-        tokenizer=DummyTokenizer(max_tokens=128),
-        merge_peers=False,
-    )
-    monkeypatch.setattr(
-        pdf_chunker.converter,
-        "convert",
-        lambda *args, **kwargs: SimpleNamespace(document=sample_doc),
-    )
-
-    chunks = pdf_chunker.chunk(chunker=parser)
-
-    assert len(chunks) == 3
-    assert all(isinstance(c, DocumentChunk) for c in chunks)
-
-
-def test_chunker_with_str_tokenizer(pdf_chunker, monkeypatch):
-    dummy = DummyTokenizer(max_tokens=256)
-    mock_from_pretrained = MagicMock(return_value=dummy)
-    monkeypatch.setattr(
-        "chunckings.pdf_chunker.HuggingFaceTokenizer.from_pretrained",
-        mock_from_pretrained,
-    )
-
-    parser = pdf_chunker.chunker(
-        tokenizer="BAAI/bge-small-en-v1.5",
-        max_tokens=256,
-        merge_peers=False,
-    )
-
-    mock_from_pretrained.assert_called_once_with(
-        model_name="BAAI/bge-small-en-v1.5",
-        max_tokens=256,
-    )
-    assert isinstance(parser, DoclingNodeParser)
-    assert parser.chunker.max_tokens == 256
-    assert parser.chunker.merge_peers is False
-
-
-def test_chunker_with_pretrained_tokenizer_object(pdf_chunker, monkeypatch):
-    fake_hf_tok = MagicMock(name="PreTrainedTokenizerBase")
-    dummy = DummyTokenizer(max_tokens=512)
-    mock_hf_cls = MagicMock(return_value=dummy)
-    monkeypatch.setattr("chunckings.pdf_chunker.HuggingFaceTokenizer", mock_hf_cls)
-
-    parser = pdf_chunker.chunker(tokenizer=fake_hf_tok, max_tokens=512)
-
-    mock_hf_cls.assert_called_once_with(tokenizer=fake_hf_tok, max_tokens=512)
-    assert isinstance(parser, DoclingNodeParser)
-
-
 # ---------------------------------------------------------------------------
 # Sad Paths
 # ---------------------------------------------------------------------------
@@ -432,20 +387,6 @@ def test_chunk_raises_value_error_when_no_path_provided():
     reusable = PDFChunker()
     with pytest.raises(ValueError, match="Provide a file path."):
         reusable.chunk()
-
-
-def test_chunker_raises_value_error_when_tokenizer_is_none(pdf_chunker):
-    with pytest.raises(ValueError, match="Pass your model's tokenizer."):
-        pdf_chunker.chunker(tokenizer=None)
-
-
-def test_chunker_propagates_tokenizer_load_error(pdf_chunker, monkeypatch):
-    monkeypatch.setattr(
-        "chunckings.pdf_chunker.HuggingFaceTokenizer.from_pretrained",
-        MagicMock(side_effect=OSError("Model not found")),
-    )
-    with pytest.raises(OSError, match="Model not found"):
-        pdf_chunker.chunker(tokenizer="nonexistent/model-id")
 
 
 def test_chunk_propagates_converter_error(pdf_chunker, monkeypatch):

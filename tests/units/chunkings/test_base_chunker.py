@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Any, get_args, get_origin, get_type_hints
+from typing import get_args, get_origin, get_type_hints
 from uuid import uuid4
 
 import pytest
@@ -13,7 +13,6 @@ class ConcreteChunker(BaseChunker):
 
     def chunk(
         self,
-        chunker: Any | None = None,
         path: Path | str | None = None,
         source: str | None = None,
     ) -> list[DocumentChunk]:
@@ -28,14 +27,6 @@ class ConcreteChunker(BaseChunker):
             )
         ]
 
-    def chunker(
-        self,
-        tokenizer: Any | None = None,
-        max_tokens: int = 512,
-        merge_peers: bool = True,
-    ) -> Any:
-        return {"tokenizer": tokenizer, "max_tokens": max_tokens, "merge_peers": merge_peers}
-
 
 # ---------------------------------------------------------------------------
 # Abstract Contract (Sad Paths)
@@ -49,20 +40,10 @@ def test_base_chunker_cannot_be_instantiated_directly():
 
 def test_subclass_missing_chunk_cannot_be_instantiated():
     class MissingChunk(BaseChunker):
-        def chunker(self, tokenizer=None, max_tokens=512, merge_peers=True):
-            return None
+        pass
 
     with pytest.raises(TypeError):
         MissingChunk()  # type: ignore[abstract]
-
-
-def test_subclass_missing_chunker_cannot_be_instantiated():
-    class MissingChunkerMethod(BaseChunker):
-        def chunk(self, chunker=None, path=None, source=None):
-            return []
-
-    with pytest.raises(TypeError):
-        MissingChunkerMethod()  # type: ignore[abstract]
 
 
 # ---------------------------------------------------------------------------

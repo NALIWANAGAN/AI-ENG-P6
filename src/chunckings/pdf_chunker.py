@@ -3,12 +3,12 @@ from pathlib import Path
 from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
+import tiktoken
 from docling.chunking import HybridChunker
 from docling.datamodel.base_models import InputFormat
 from docling.datamodel.pipeline_options import PdfPipelineOptions
 from docling.document_converter import DocumentConverter, PdfFormatOption
-from docling_core.transforms.chunker.tokenizer.base import BaseTokenizer
-from docling_core.transforms.chunker.tokenizer.huggingface import HuggingFaceTokenizer
+from docling_core.transforms.chunker.tokenizer.openai import OpenAITokenizer
 from docling_core.types.doc.labels import DocItemLabel
 from llama_index.core.schema import BaseNode, MetadataMode
 from llama_index.node_parser.docling import DoclingNodeParser
@@ -30,6 +30,8 @@ class PDFChunker(BaseChunker):
         do_ocr: bool = False,
         do_tbl_structure: bool = True,
         source: str | None = None,
+        max_tokens: int = 512,
+        merge_peers: bool = True,
     ):
         super().__init__(path=path, source=source)
         opts = PdfPipelineOptions(
@@ -39,11 +41,20 @@ class PDFChunker(BaseChunker):
         self.converter = DocumentConverter(
             format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=opts)}
         )
+        tokenizer = OpenAITokenizer(
+            tokenizer=tiktoken.get_encoding("cl100k_base"),
+            max_tokens=max_tokens,
+        )
+        self.node_parser = DoclingNodeParser(
+            chunker=HybridChunker(
+                tokenizer=tokenizer,
+                merge_peers=merge_peers,
+            )
+        )
 
 
     def chunk(
         self,
-        chunker: DoclingNodeParser | None = None,
         path: Path | str | None = None,
         source: str | None = None,
     ) -> list[DocumentChunk]:
@@ -61,8 +72,7 @@ class PDFChunker(BaseChunker):
         )
 
         docs = reader.load_data(target_path)
-        node_parser = chunker or DoclingNodeParser()
-        nodes = node_parser.get_nodes_from_documents(docs)
+        nodes = self.node_parser.get_nodes_from_documents(docs)
 
         resolved_source = source if source is not None else (
             self.source if path is None and self.source is not None else str(target_path)
@@ -80,37 +90,6 @@ class PDFChunker(BaseChunker):
             chunks.append(chunk)
 
         return chunks
-
-
-    def chunker(
-        self,
-        tokenizer: str | BaseTokenizer | Any | None = None,
-        max_tokens: int = 512,
-        merge_peers: bool = True,
-    ) -> DoclingNodeParser:
-        """Uses the embedding model's tokenizer so chunks never silently truncate."""
-        if tokenizer is None:
-            raise ValueError("Pass your model's tokenizer.")
-
-        if isinstance(tokenizer, BaseTokenizer):
-            resolved_tokenizer = tokenizer
-        elif isinstance(tokenizer, str):
-            resolved_tokenizer = HuggingFaceTokenizer.from_pretrained(
-                model_name=tokenizer,
-                max_tokens=max_tokens,
-            )
-        else:
-            resolved_tokenizer = HuggingFaceTokenizer(
-                tokenizer=tokenizer,
-                max_tokens=max_tokens,
-            )
-
-        hybrid_chunker = HybridChunker(
-            tokenizer=resolved_tokenizer,
-            merge_peers=merge_peers,
-        )
-
-        return DoclingNodeParser(chunker=hybrid_chunker)
 
 
     def _node_to_chunk(

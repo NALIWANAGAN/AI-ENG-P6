@@ -1,6 +1,5 @@
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any
 
 from chunckings.schema import DocumentChunk
 
@@ -25,17 +24,7 @@ class BaseChunker(ABC):
     @abstractmethod
     def chunk(
         self,
-        chunker: Any | None = None,
         path: Path | str | None = None,
         source: str | None = None,
     ) -> list[DocumentChunk]:
         """Chunk the document into ``list[DocumentChunk]``."""
-
-    @abstractmethod
-    def chunker(
-        self,
-        tokenizer: Any | None = None,
-        max_tokens: int = 512,
-        merge_peers: bool = True,
-    ) -> Any:
-        """Build the underlying tokenizer-aware node parser / chunker."""
