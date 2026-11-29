@@ -4,6 +4,7 @@ import pymupdf
 from llama_index.embeddings.huggingface import HuggingFaceEmbedding
 
 from chunckings.base import BaseChunker
+from chunckings.code_chunker import CodeChunker, EXT_TO_LANG
 from chunckings.md_chunker import MDChunker
 from chunckings.pdf_chunker import PDFChunker
 from chunckings.schema import DocumentChunk, PDFTriage
@@ -40,6 +41,7 @@ class FactoryChunker:
                 device="cpu"
             )
         )
+        self.code_chunker = CodeChunker()
 
     def detect_file_type(self, file: Path | str) -> str:
         """Detect file type from extension."""
@@ -99,6 +101,8 @@ class FactoryChunker:
                     selected = self.md_chunker
                 elif file_type == "txt":
                     selected = self.txt_chunker
+                elif "." + file_type in EXT_TO_LANG.keys():
+                    selected = self.code_chunker
                 else:
                     # TODO: route other file types here
                     raise ValueError(f"Unsupported file type '{file_type}': {loaded.source}")
