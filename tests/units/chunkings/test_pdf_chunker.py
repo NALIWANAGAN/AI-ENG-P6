@@ -430,7 +430,7 @@ def test_chunker_with_pretrained_tokenizer_object(pdf_chunker, monkeypatch):
 
 def test_chunk_raises_value_error_when_no_path_provided():
     reusable = PDFChunker()
-    with pytest.raises(ValueError, match="Pass a file path to __init__ or chunk()."):
+    with pytest.raises(ValueError, match="Provide a file path."):
         reusable.chunk()
 
 

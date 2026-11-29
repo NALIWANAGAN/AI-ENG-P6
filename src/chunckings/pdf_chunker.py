@@ -53,7 +53,7 @@ class PDFChunker(BaseChunker):
             else self.path
         )
         if target_path is None:
-            raise ValueError("Pass a file path to __init__ or chunk().")
+            raise ValueError("Provide a file path.")
 
         reader = DoclingReader(
             doc_converter=self.converter,

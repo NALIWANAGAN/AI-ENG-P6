@@ -1,55 +1,61 @@
 import hashlib
+from pathlib import Path
 from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from llama_index.core import Document
-from transformers import AutoTokenizer
-from chunckings.base import BaseChunker
-from pathlib import Path
-from chunckings.base import BaseChunker
-from chunckings.schema import DocumentChunk, DocumentMetadata
-from llama_index.core.schema import BaseNode, MetadataMode
-from liteparse.parser import LiteParse
 from llama_index.core.ingestion import IngestionPipeline
 from llama_index.core.node_parser import MarkdownNodeParser, SentenceSplitter
+from llama_index.core.node_parser.text.sentence import CHUNKING_REGEX
+from llama_index.core.node_parser.text.utils import split_by_regex
+from llama_index.core.schema import BaseNode, MetadataMode
+from liteparse.parser import LiteParse
+from transformers import AutoTokenizer
+
+from chunckings.base import BaseChunker
+from chunckings.schema import DocumentChunk, DocumentMetadata
+
 
 class MDChunker(BaseChunker):
-    def __init__(self, path: Path | str = None, source: Path | str = None):
+    def __init__(self, path: Path | str | None = None, source: str | None = None):
         super().__init__(path=path, source=source)
         self.parser = LiteParse(
             output_format="markdown",
             image_mode="off",
-            ocr_enabled=False
+            ocr_enabled=False,
         )
-        
-        
+
     def chunk(
         self,
         chunker: AutoTokenizer | None = None,
         path: Path | str | None = None,
         source: str | None = None,
         chunk_size: int = 450,
-        chunk_overlap: int = 50
+        chunk_overlap: int = 50,
     ) -> list[DocumentChunk]:
-        target_path = (
-            path
-            if path is not None
-            else self.path
-        )
+        target_path = path if path is not None else self.path
         if target_path is None:
-            raise ValueError("Pass a file path to __init__ or chunk().")
-        
+            raise ValueError("Provide a file path.")
+
         resolved_source = source if source is not None else (
             self.source if path is None and self.source is not None else str(target_path)
         )
         doc_source = resolved_source[:500]
-        
-        result = self.parser.parse(str(path))
+
+        file_path = Path(target_path)
+        if file_path.suffix.lower() in (".md", ".markdown"):
+            text = file_path.read_text(encoding="utf-8")
+            total_pages = 1
+        else:
+            result = self.parser.parse(str(target_path))
+            text = result.text
+            total_pages = result.total_pages
+
         doc = Document(
-            text=result.text,
+            text=text,
             metadata={
-                "source": doc_source, 
-                "total_pages": result.total_pages
+                "source": doc_source,
+                "total_pages": total_pages,
             },
         )
         nodes = self._pipeline(
@@ -57,7 +63,7 @@ class MDChunker(BaseChunker):
             chunk_size=chunk_size,
             chunk_overlap=chunk_overlap
         ).run(documents=[doc])
-        
+
         chunks: list[DocumentChunk] = []
         for node in nodes:
             chunk = self._node_to_chunk(
@@ -65,6 +71,10 @@ class MDChunker(BaseChunker):
                 source=doc_source,
             )
             chunks.append(chunk)
+
+        for i, chunk in enumerate(chunks):
+            chunk.metadata.prev_id = chunks[i - 1].id if i > 0 else None
+            chunk.metadata.next_id = chunks[i + 1].id if i < len(chunks) - 1 else None
 
         return chunks
 
@@ -87,14 +97,10 @@ class MDChunker(BaseChunker):
     ) -> DocumentChunk:
         meta = node.metadata or {}
         content = node.get_content(metadata_mode=MetadataMode.NONE)
+        hierarchy_path = self._extract_header_path(meta)
         embed_text = self._build_embed_text(
-            content=content, metadata=meta
-        )
-        headings = meta.get("headings")
-        hierarchy_path = (
-            " > ".join(str(h) for h in headings if h)
-            if isinstance(headings, list) and any(headings)
-            else None
+            content=content,
+            header=hierarchy_path,
         )
         
         doc_metadata = DocumentMetadata(
@@ -143,7 +149,8 @@ class MDChunker(BaseChunker):
                 SentenceSplitter(
                     chunk_size=chunk_size,
                     chunk_overlap=chunk_overlap,
-                    tokenizer=tokenizer.encode if tokenizer else None
+                    tokenizer=tokenizer.encode if tokenizer else None,
+                    chunking_tokenizer_fn=split_by_regex(CHUNKING_REGEX),
                 )
             ]
         )
@@ -158,12 +165,18 @@ class MDChunker(BaseChunker):
             return uuid5(NAMESPACE_URL, raw_id)
 
 
-    def _build_embed_text(
-        self, content: str, metadata: dict[str, any]
-    ) -> str | None:
-        headings = metadata.get("headings") or []
-        header = " > ".join(str(h) for h in headings if h)
+    def _extract_header_path(self, metadata: dict[str, Any]) -> str | None:
+        header_path = metadata.get("header_path")
+        if isinstance(header_path, str):
+            parts = [h.strip() for h in header_path.split("/") if h.strip()]
+            return " > ".join(parts) if parts else None
+        return None
 
+    def _build_embed_text(
+        self,
+        content: str,
+        header: str | None = None,
+    ) -> str | None:
         parts = [p for p in (header, content) if p]
         return "\n".join(parts) if parts else None
         

@@ -17,9 +17,10 @@ class FactoryChunker:
         self.docling_image_table = PDFChunker(do_ocr=True, do_tbl_structure=True)
         self.docling_image_only = PDFChunker(do_ocr=True, do_tbl_structure=False)
         self.docling_table_only = PDFChunker(do_ocr=False, do_tbl_structure=True)
+        self.md_chunker = MDChunker()
 
     def detect_file_type(self, file: Path | str) -> str:
-        """Detect file type using magic bytes first, then extension."""
+        """Detect file type from extension."""
         file_path = Path(file)
         suffix = file_path.suffix.lower().lstrip(".")
         return suffix if suffix else "unknown"
@@ -60,9 +61,8 @@ class FactoryChunker:
         merge_peers: bool = True,
     ) -> list[DocumentChunk]:
         """Load file(s) from URL or local path/dir, check file type, triage, and chunk."""
-        node_parser = None
+        parsers: dict[type[BaseChunker], Any] = {}
         all_chunks: list[DocumentChunk] = []
-        selected: BaseChunker = None
 
         with self.loader.load(path) as loaded_files:
             for loaded in loaded_files:
@@ -72,29 +72,31 @@ class FactoryChunker:
                     triage = self.pdf_triage(loaded.local_path)
 
                     if triage == PDFTriage.DOCLING_IMAGE_TABLE:
-                        selected = self.docling_image_table
+                        selected: BaseChunker = self.docling_image_table
                     elif triage == PDFTriage.DOCLING_IMAGE_ONLY:
                         selected = self.docling_image_only
                     elif triage == PDFTriage.DOCLING_TABLE_ONLY:
                         selected = self.docling_table_only
                     else:
-                        # use md chunker internally convert pdf to md
-                        selected =  MDChunker()
-                
-                if file_type == "md":
-                    selected =  MDChunker()
-                
+                        # simple PDF (no image/table): convert PDF -> MD via MDChunker
+                        selected = self.md_chunker
+                elif file_type in ("md", "markdown"):
+                    selected = self.md_chunker
                 else:
                     # TODO: route other file types here
                     raise ValueError(f"Unsupported file type '{file_type}': {loaded.source}")
-                
-                if tokenizer is not None and node_parser is None:
-                    node_parser = selected.chunker(
-                        tokenizer=tokenizer,
-                        max_tokens=max_tokens,
-                        merge_peers=merge_peers,
-                    )
-                    
+
+                node_parser = None
+                if tokenizer is not None:
+                    chunker_type = type(selected)
+                    if chunker_type not in parsers:
+                        parsers[chunker_type] = selected.chunker(
+                            tokenizer=tokenizer,
+                            max_tokens=max_tokens,
+                            merge_peers=merge_peers,
+                        )
+                    node_parser = parsers[chunker_type]
+
                 chunks = selected.chunk(
                     chunker=node_parser,
                     path=loaded.local_path,
