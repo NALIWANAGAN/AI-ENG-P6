@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 
 import pymupdf
@@ -10,6 +11,8 @@ from chunckings.pdf_chunker import PDFChunker
 from chunckings.schema import DocumentChunk, PDFTriage
 from chunckings.txt_chunker import TXTChunker
 from ingestions.loader import FileLoader
+
+logger = logging.getLogger(__name__)
 
 
 class FactoryChunker:
@@ -37,7 +40,7 @@ class FactoryChunker:
         self.md_chunker = MDChunker()
         self.txt_chunker = TXTChunker(
             semantic_chunker=HuggingFaceEmbedding(
-                model_name="sentence_transformers/BAAI/bge-small-en-v1.5", # 512 token
+                model_name="BAAI/bge-small-en-v1.5", # 512 token
                 device="cpu"
             )
         )
@@ -52,6 +55,7 @@ class FactoryChunker:
     def pdf_triage(self, file: Path | str) -> PDFTriage:
         """Identify tables or images in a PDF to route to the right chunker."""
         if self.detect_file_type(file) != "pdf":
+            logger.error("pdf_triage expected a PDF file, got: %s", file)
             raise ValueError(f"Expected a PDF file, got: {file}")
 
         has_image = False
@@ -69,12 +73,17 @@ class FactoryChunker:
                     has_table = True
 
                 if has_image and has_table:
+                    logger.info("PDF triage [%s] -> DOCLING_IMAGE_TABLE", file)
                     return PDFTriage.DOCLING_IMAGE_TABLE
 
         if has_image:
+            logger.info("PDF triage [%s] -> DOCLING_IMAGE_ONLY", file)
             return PDFTriage.DOCLING_IMAGE_ONLY
         if has_table:
+            logger.info("PDF triage [%s] -> DOCLING_TABLE_ONLY", file)
             return PDFTriage.DOCLING_TABLE_ONLY
+
+        logger.info("PDF triage [%s] -> FAST_CHUNKING", file)
         return PDFTriage.FAST_CHUNKING
 
     def factory_chunker(self, path: Path | str) -> list[DocumentChunk]:
@@ -84,33 +93,43 @@ class FactoryChunker:
         with self.loader.load(path) as loaded_files:
             for loaded in loaded_files:
                 file_type = self.detect_file_type(loaded.local_path)
+                logger.info("Detected file_type='%s' for: %s", file_type, loaded.source)
 
                 if file_type == "pdf":
                     triage = self.pdf_triage(loaded.local_path)
 
                     if triage == PDFTriage.DOCLING_IMAGE_TABLE:
+                        logger.info("Routing '%s' -> docling_image_table", loaded.source)
                         selected: BaseChunker = self.docling_image_table
                     elif triage == PDFTriage.DOCLING_IMAGE_ONLY:
+                        logger.info("Routing '%s' -> docling_image_only", loaded.source)
                         selected = self.docling_image_only
                     elif triage == PDFTriage.DOCLING_TABLE_ONLY:
+                        logger.info("Routing '%s' -> docling_table_only", loaded.source)
                         selected = self.docling_table_only
                     else:
                         # simple PDF (no image/table): convert PDF -> MD via MDChunker
+                        logger.info("Routing '%s' -> md_chunker (fast PDF -> MD)", loaded.source)
                         selected = self.md_chunker
                 elif file_type in ("md", "markdown"):
+                    logger.info("Routing '%s' -> md_chunker", loaded.source)
                     selected = self.md_chunker
                 elif file_type == "txt":
+                    logger.info("Routing '%s' -> txt_chunker", loaded.source)
                     selected = self.txt_chunker
                 elif "." + file_type in EXT_TO_LANG.keys():
+                    logger.info("Routing '%s' -> code_chunker", loaded.source)
                     selected = self.code_chunker
                 else:
                     # TODO: route other file types here
+                    logger.warning("Unsupported file type '%s': %s", file_type, loaded.source)
                     raise ValueError(f"Unsupported file type '{file_type}': {loaded.source}")
 
                 chunks = selected.chunk(
                     path=loaded.local_path,
                     source=loaded.source,
                 )
+                logger.info("Produced %d chunk(s) for: %s", len(chunks), loaded.source)
                 all_chunks.extend(chunks)
 
         return all_chunks
