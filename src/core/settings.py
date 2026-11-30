@@ -1,4 +1,5 @@
 from typing import Literal
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
@@ -14,6 +15,10 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
 
     RUNNING_LOCALLY: bool = False
+    
+    LLM_PROVIDER_URL: str = "https://openrouter.ai/api/v1"
+    LLM_API_KEY: SecretStr | None = None
+    VLM_MODEL_NAME: str = "nvidia/nemotron-3.5-super-vl:free"
 
 
 settings = Settings()
