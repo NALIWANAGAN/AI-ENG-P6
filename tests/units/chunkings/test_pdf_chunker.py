@@ -336,7 +336,7 @@ def test_chunk_default_parser_maps_all_fields(sample_doc, monkeypatch):
     assert chunks[2].metadata.page == 3
     assert chunks[2].asset_metadata is not None
     assert chunks[2].asset_metadata.bbox == [16, 100, 401, 250]
-    assert chunks[2].asset_metadata.asset_id == f"{source_url}_001"
+    assert chunks[2].asset_metadata.asset_id == "ann-frank_987654321_001"
     assert chunks[2].asset_metadata.asset_key is None
     assert "Results > Model Comparison" in chunks[2].embed_text
     assert "Table 1: Benchmark results" in chunks[2].embed_text
@@ -528,7 +528,7 @@ def test_schema_max_all_fields_populated_for_asset_chunk():
     assert chunk.metadata.content_hash == str((1 << 64) - 1)
     assert chunk.asset_metadata is not None
     assert chunk.asset_metadata.bbox == [0, 1, 10000, 20001]
-    assert chunk.asset_metadata.asset_id == "docs/full.pdf_1000"
+    assert chunk.asset_metadata.asset_id == "full_184467440737_1000"
     assert chunk.asset_metadata.asset_key is None
 
 
@@ -550,7 +550,8 @@ def test_asset_metadata_min_empty_bbox_when_prov_missing():
     assert chunk.type == "table"
     assert chunk.asset_metadata is not None
     assert chunk.asset_metadata.bbox == []
-    assert chunk.asset_metadata.asset_id == "docs/no_bbox.pdf_001"
+    expected_short_hash = hashlib.sha256(b"A, B = 1").hexdigest()[:12]
+    assert chunk.asset_metadata.asset_id == f"no-bbox_{expected_short_hash}_001"
 
 
 # ---------------------------------------------------------------------------
@@ -713,3 +714,34 @@ def test_headings_with_only_empty_strings_produces_none_path(pdf_chunker):
     chunk, _ = pdf_chunker._node_to_chunk(node, "src.pdf", 0)
     assert chunk.metadata.path is None
     assert chunk.embed_text == "Body text"
+
+
+@pytest.mark.parametrize(
+    "source,content_hash,counter,expected",
+    [
+        (
+            r"c:\Users\imper\Documents\AI-ENG\documents\Test table and image.pdf",
+            "75d9a324b53d1da6e59f60b5784e7ecf",
+            2,
+            "test-table-and-image_75d9a324b53d_002",
+        ),
+        (
+            "https://bucket.example.com/files/Ann%20Frank.pdf?X-Amz-Signature=secret123",
+            "abcdef0123456789",
+            1,
+            "ann-frank_abcdef012345_001",
+        ),
+        (
+            "a" * 80 + ".pdf",
+            "1234567890abcdef",
+            10,
+            f"{'a' * 40}_1234567890ab_010",
+        ),
+        ("", None, 3, "doc_003"),
+    ],
+)
+def test_build_asset_id_produces_bucket_safe_ids(
+    pdf_chunker, source, content_hash, counter, expected
+):
+    assert get_type_hints(PDFChunker._build_asset_id)["return"] is str
+    assert pdf_chunker._build_asset_id(source, content_hash, counter) == expected
