@@ -23,12 +23,14 @@ class FactoryChunker:
             do_ocr=True,
             do_tbl_structure=True,
             generate_picture_images=True,
+            image_scale=2.0,
             max_tokens=max_tokens,
             merge_peers=merge_peers,
         )
         self.docling_image_only = PDFChunker(
             do_ocr=True,
             generate_picture_images=True,
+            image_scale=2.0,
             do_tbl_structure=False,
             max_tokens=max_tokens,
             merge_peers=merge_peers,
