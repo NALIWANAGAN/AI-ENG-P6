@@ -1,8 +1,5 @@
-import hashlib
 import re
 from pathlib import Path
-from typing import Any
-from uuid import NAMESPACE_URL, UUID, uuid5
 
 import tiktoken
 from llama_index.core import Document
@@ -32,6 +29,7 @@ class TXTChunker(BaseChunker):
         self,
         path: Path | str | None = None,
         source: str | None = None,
+        content_hash: str | None = None,
         chunk_size: int = 450,
         chunk_overlap: int = 50,
     ) -> list[DocumentChunk]:
@@ -72,6 +70,7 @@ class TXTChunker(BaseChunker):
             chunk = self._node_to_chunk(
                 node=node,
                 source=doc_source,
+                content_hash=content_hash,
             )
             chunks.append(chunk)
 
@@ -89,6 +88,7 @@ class TXTChunker(BaseChunker):
         self,
         node: BaseNode,
         source: str,
+        content_hash: str | None = None,
     ) -> DocumentChunk:
         meta = node.metadata or {}
         content = node.get_content(metadata_mode=MetadataMode.NONE)
@@ -97,23 +97,24 @@ class TXTChunker(BaseChunker):
             source=source,
             page=1, # txt has only 1 page
             path=None,
-            parent_id=self._to_uuid(
+            parent_id=self.to_uuid(
                 node.source_node.node_id if node.source_node else None
             ),
-            prev_id=self._to_uuid(
+            prev_id=self.to_uuid(
                 node.prev_node.node_id if node.prev_node else None
             ),
-            next_id=self._to_uuid(
+            next_id=self.to_uuid(
                 node.next_node.node_id if node.next_node else None
             ),
-            content_hash=self._extract_content_hash(
+            content_hash=self.extract_content_hash(
                 node=node,
                 metadata=meta,
-                content=content
+                content=content,
+                content_hash=content_hash,
             )
         )
         
-        chunk_id = self._to_uuid(node.node_id)
+        chunk_id = self.to_uuid(node.node_id)
         assert chunk_id is not None
         
         return DocumentChunk(
@@ -157,27 +158,4 @@ class TXTChunker(BaseChunker):
     def _regex_sentence_splitter(self, text: str) -> list[str]:
         text = re.sub(r"\s+", " ", text).strip()
         return [txt for txt in SENTENCE_SPLIT_RE.split(text) if txt]
-
-
-    def _to_uuid(self, raw_id: str | None) -> UUID | None:
-        if raw_id is None:
-            return None
-        try:
-            return UUID(raw_id)
-        except ValueError:
-            return uuid5(NAMESPACE_URL, raw_id)
-
-
-    def _extract_content_hash(
-        self,
-        node: BaseNode,
-        metadata: dict[str, Any],
-        content: str,
-    ) -> str:
-        origin = metadata.get("origin")
-        if isinstance(origin, dict) and origin.get("binary_hash") is not None:
-            return str(origin["binary_hash"])
-        if node.source_node is not None and node.source_node.hash:
-            return node.source_node.hash
-        return hashlib.sha256(content.encode("utf-8")).hexdigest()
     

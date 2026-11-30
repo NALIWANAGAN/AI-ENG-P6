@@ -243,12 +243,12 @@ def test_helper_return_types_match_annotations(pdf_chunker):
     assert isinstance(chunk, DocumentChunk)
     assert type(counter) is int
 
-    assert set(get_args(get_type_hints(PDFChunker._to_uuid)["return"])) == {
+    assert set(get_args(get_type_hints(PDFChunker.to_uuid)["return"])) == {
         UUID,
         type(None),
     }
-    assert isinstance(pdf_chunker._to_uuid(str(uuid4())), UUID)
-    assert pdf_chunker._to_uuid(None) is None
+    assert isinstance(pdf_chunker.to_uuid(str(uuid4())), UUID)
+    assert pdf_chunker.to_uuid(None) is None
 
     assert get_type_hints(PDFChunker._resolve_chunk_type)["return"] is str
     assert isinstance(pdf_chunker._resolve_chunk_type(node.metadata["doc_items"]), str)
@@ -276,9 +276,9 @@ def test_helper_return_types_match_annotations(pdf_chunker):
     )
     assert pdf_chunker._build_embed_text("text", "", {}) is None
 
-    assert get_type_hints(PDFChunker._extract_content_hash)["return"] is str
+    assert get_type_hints(PDFChunker.extract_content_hash)["return"] is str
     assert isinstance(
-        pdf_chunker._extract_content_hash(node, node.metadata, "hello"), str
+        pdf_chunker.extract_content_hash(node, node.metadata, "hello"), str
     )
 
 
@@ -592,8 +592,8 @@ def test_single_chunk_document_has_no_prev_or_next(pdf_chunker, monkeypatch):
 def test_non_uuid_node_ids_fall_back_deterministically_to_uuid5(pdf_chunker):
     raw = "custom-node-id-42"
     expected = uuid5(NAMESPACE_URL, raw)
-    assert pdf_chunker._to_uuid(raw) == expected
-    assert pdf_chunker._to_uuid(raw) == expected
+    assert pdf_chunker.to_uuid(raw) == expected
+    assert pdf_chunker.to_uuid(raw) == expected
 
 
 @pytest.mark.parametrize(
@@ -687,19 +687,19 @@ def test_extract_content_hash_fallback_order(pdf_chunker):
         },
     )
     assert (
-        pdf_chunker._extract_content_hash(
+        pdf_chunker.extract_content_hash(
             node_with_source, {"origin": {"binary_hash": 777}}, "hello"
         )
         == "777"
     )
     assert (
-        pdf_chunker._extract_content_hash(node_with_source, {}, "hello")
+        pdf_chunker.extract_content_hash(node_with_source, {}, "hello")
         == "doc-hash-from-llama"
     )
 
     plain_node = TextNode(id_=str(uuid4()), text="hello")
     assert (
-        pdf_chunker._extract_content_hash(plain_node, {}, "hello")
+        pdf_chunker.extract_content_hash(plain_node, {}, "hello")
         == hashlib.sha256(b"hello").hexdigest()
     )
 

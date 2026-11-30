@@ -124,12 +124,12 @@ def test_helper_return_types_match_annotations(md_chunker):
     assert get_type_hints(MDChunker._pipeline)["return"] is IngestionPipeline
     assert isinstance(md_chunker._pipeline(), IngestionPipeline)
 
-    assert set(get_args(get_type_hints(MDChunker._to_uuid)["return"])) == {
+    assert set(get_args(get_type_hints(MDChunker.to_uuid)["return"])) == {
         UUID,
         type(None),
     }
-    assert isinstance(md_chunker._to_uuid(str(uuid4())), UUID)
-    assert md_chunker._to_uuid(None) is None
+    assert isinstance(md_chunker.to_uuid(str(uuid4())), UUID)
+    assert md_chunker.to_uuid(None) is None
 
     assert set(get_args(get_type_hints(MDChunker._extract_header_path)["return"])) == {
         str,
@@ -145,9 +145,9 @@ def test_helper_return_types_match_annotations(md_chunker):
     assert isinstance(md_chunker._build_embed_text("Body", "Results"), str)
     assert md_chunker._build_embed_text("", None) is None
 
-    assert get_type_hints(MDChunker._extract_content_hash)["return"] is str
+    assert get_type_hints(MDChunker.extract_content_hash)["return"] is str
     assert isinstance(
-        md_chunker._extract_content_hash(node, node.metadata, "Body"), str
+        md_chunker.extract_content_hash(node, node.metadata, "Body"), str
     )
 
 
@@ -386,8 +386,8 @@ def test_markdown_headers_inside_code_block_are_not_split(md_chunker, tmp_path):
 def test_non_uuid_node_ids_fall_back_deterministically_to_uuid5(md_chunker):
     raw = "custom-md-node-99"
     expected = uuid5(NAMESPACE_URL, raw)
-    assert md_chunker._to_uuid(raw) == expected
-    assert md_chunker._to_uuid(raw) == expected
+    assert md_chunker.to_uuid(raw) == expected
+    assert md_chunker.to_uuid(raw) == expected
 
 
 @pytest.mark.parametrize(
@@ -418,19 +418,19 @@ def test_extract_content_hash_fallback_order(md_chunker):
         },
     )
     assert (
-        md_chunker._extract_content_hash(
+        md_chunker.extract_content_hash(
             node_with_source, {"origin": {"binary_hash": 777}}, "hello"
         )
         == "777"
     )
     assert (
-        md_chunker._extract_content_hash(node_with_source, {}, "hello")
+        md_chunker.extract_content_hash(node_with_source, {}, "hello")
         == "doc-hash-from-llama"
     )
 
     plain_node = TextNode(id_=str(uuid4()), text="hello")
     assert (
-        md_chunker._extract_content_hash(plain_node, {}, "hello")
+        md_chunker.extract_content_hash(plain_node, {}, "hello")
         == hashlib.sha256(b"hello").hexdigest()
     )
 

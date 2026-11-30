@@ -1,4 +1,3 @@
-import hashlib
 from pathlib import Path
 from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -28,7 +27,9 @@ class PDFChunker(BaseChunker):
         self,
         path: Path | str | None = None,
         do_ocr: bool = False,
-        do_tbl_structure: bool = True,
+        do_tbl_structure: bool = False,
+        generate_picture_images: bool = False,
+        do_picture_description: bool = False,
         source: str | None = None,
         max_tokens: int = 512,
         merge_peers: bool = True,
@@ -37,6 +38,8 @@ class PDFChunker(BaseChunker):
         opts = PdfPipelineOptions(
             do_ocr=do_ocr,
             do_table_structure=do_tbl_structure,
+            generate_picture_images=generate_picture_images,
+            do_picture_description=do_picture_description
         )
         self.converter = DocumentConverter(
             format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=opts)}
@@ -57,6 +60,7 @@ class PDFChunker(BaseChunker):
         self,
         path: Path | str | None = None,
         source: str | None = None,
+        content_hash: str | None = None,
     ) -> list[DocumentChunk]:
         target_path = (
             path
@@ -86,6 +90,7 @@ class PDFChunker(BaseChunker):
                 node=node,
                 source=doc_source,
                 asset_counter=asset_counter,
+                content_hash=content_hash,
             )
             chunks.append(chunk)
 
@@ -97,6 +102,7 @@ class PDFChunker(BaseChunker):
         node: BaseNode,
         source: str,
         asset_counter: int,
+        content_hash: str | None = None,
     ) -> tuple[DocumentChunk, int]:
         meta = node.metadata or {}
         doc_items: list[dict[str, Any]] = meta.get("doc_items") or []
@@ -120,19 +126,20 @@ class PDFChunker(BaseChunker):
             source=source,
             page=self._extract_page(doc_items),
             path=hierarchy_path,
-            parent_id=self._to_uuid(
+            parent_id=self.to_uuid(
                 node.source_node.node_id if node.source_node else None
             ),
-            prev_id=self._to_uuid(
+            prev_id=self.to_uuid(
                 node.prev_node.node_id if node.prev_node else None
             ),
-            next_id=self._to_uuid(
+            next_id=self.to_uuid(
                 node.next_node.node_id if node.next_node else None
             ),
-            content_hash=self._extract_content_hash(
+            content_hash=self.extract_content_hash(
                 node=node,
                 metadata=meta,
                 content=content,
+                content_hash=content_hash,
             ),
         )
 
@@ -146,7 +153,7 @@ class PDFChunker(BaseChunker):
                 asset_key=None,
             )
 
-        chunk_id = self._to_uuid(node.node_id)
+        chunk_id = self.to_uuid(node.node_id)
         assert chunk_id is not None
 
         chunk = DocumentChunk(
@@ -158,15 +165,6 @@ class PDFChunker(BaseChunker):
             asset_metadata=asset_metadata,
         )
         return chunk, asset_counter
-
-
-    def _to_uuid(self, raw_id: str | None) -> UUID | None:
-        if raw_id is None:
-            return None
-        try:
-            return UUID(raw_id)
-        except ValueError:
-            return uuid5(NAMESPACE_URL, raw_id)
 
 
     def _resolve_chunk_type(self, doc_items: list[dict[str, Any]]) -> str:
@@ -240,17 +238,3 @@ class PDFChunker(BaseChunker):
             parts = [p for p in (header, content) if p]
 
         return "\n".join(parts) if parts else None
-
-
-    def _extract_content_hash(
-        self,
-        node: BaseNode,
-        metadata: dict[str, Any],
-        content: str,
-    ) -> str:
-        origin = metadata.get("origin")
-        if isinstance(origin, dict) and origin.get("binary_hash") is not None:
-            return str(origin["binary_hash"])
-        if node.source_node is not None and node.source_node.hash:
-            return node.source_node.hash
-        return hashlib.sha256(content.encode("utf-8")).hexdigest()

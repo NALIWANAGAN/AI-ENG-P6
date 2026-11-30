@@ -1,8 +1,10 @@
+import hashlib
 from pathlib import Path
 from typing import get_args, get_origin, get_type_hints
 from uuid import uuid4
 
 import pytest
+from llama_index.core.schema import NodeRelationship, RelatedNodeInfo, TextNode
 
 from chunckings.base import BaseChunker
 from chunckings.schema import DocumentChunk, DocumentMetadata
@@ -15,6 +17,7 @@ class ConcreteChunker(BaseChunker):
         self,
         path: Path | str | None = None,
         source: str | None = None,
+        content_hash: str | None = None,
     ) -> list[DocumentChunk]:
         resolved_source = source or self.source or ""
         return [
@@ -23,7 +26,10 @@ class ConcreteChunker(BaseChunker):
                 type="text",
                 content="sample",
                 embed_text="sample",
-                metadata=DocumentMetadata(source=resolved_source[:500]),
+                metadata=DocumentMetadata(
+                    source=resolved_source[:500],
+                    content_hash=content_hash,
+                ),
             )
         ]
 
@@ -127,3 +133,47 @@ def test_base_chunk_return_type_annotation_matches_concrete_output():
     assert isinstance(result, list)
     assert len(result) == 1
     assert all(isinstance(item, DocumentChunk) for item in result)
+
+
+def test_extract_content_hash_priority_and_return_type():
+    assert get_type_hints(BaseChunker.extract_content_hash)["return"] is str
+
+    c = ConcreteChunker("docs/sample.md")
+    node_with_source = TextNode(
+        id_=str(uuid4()),
+        text="hello",
+        relationships={
+            NodeRelationship.SOURCE: RelatedNodeInfo(
+                node_id=str(uuid4()), hash="doc-hash-from-llama"
+            )
+        },
+    )
+
+    # 1. Explicit file-level content_hash takes highest precedence
+    assert (
+        c.extract_content_hash(
+            node_with_source,
+            {"origin": {"binary_hash": 777}},
+            "hello",
+            content_hash="file-sha256-hash",
+        )
+        == "file-sha256-hash"
+    )
+    # 2. origin.binary_hash
+    assert (
+        c.extract_content_hash(
+            node_with_source, {"origin": {"binary_hash": 777}}, "hello"
+        )
+        == "777"
+    )
+    # 3. source_node.hash
+    assert (
+        c.extract_content_hash(node_with_source, {}, "hello")
+        == "doc-hash-from-llama"
+    )
+    # 4. sha256(content) fallback
+    plain_node = TextNode(id_=str(uuid4()), text="hello")
+    assert (
+        c.extract_content_hash(plain_node, {}, "hello")
+        == hashlib.sha256(b"hello").hexdigest()
+    )

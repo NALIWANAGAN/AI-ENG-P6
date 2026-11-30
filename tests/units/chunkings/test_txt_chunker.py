@@ -147,16 +147,16 @@ def test_helper_return_types_match_annotations(txt_chunker):
     assert isinstance(sentences, list)
     assert all(isinstance(s, str) for s in sentences)
 
-    assert set(get_args(get_type_hints(TXTChunker._to_uuid)["return"])) == {
+    assert set(get_args(get_type_hints(TXTChunker.to_uuid)["return"])) == {
         UUID,
         type(None),
     }
-    assert isinstance(txt_chunker._to_uuid(str(uuid4())), UUID)
-    assert txt_chunker._to_uuid(None) is None
+    assert isinstance(txt_chunker.to_uuid(str(uuid4())), UUID)
+    assert txt_chunker.to_uuid(None) is None
 
-    assert get_type_hints(TXTChunker._extract_content_hash)["return"] is str
+    assert get_type_hints(TXTChunker.extract_content_hash)["return"] is str
     assert isinstance(
-        txt_chunker._extract_content_hash(node, node.metadata, "Sample"), str
+        txt_chunker.extract_content_hash(node, node.metadata, "Sample"), str
     )
 
 
@@ -404,8 +404,8 @@ def test_regex_sentence_splitter_edge_cases(txt_chunker, raw_text, expected):
 def test_non_uuid_node_ids_fall_back_deterministically_to_uuid5(txt_chunker):
     raw = "custom-txt-node-7"
     expected = uuid5(NAMESPACE_URL, raw)
-    assert txt_chunker._to_uuid(raw) == expected
-    assert txt_chunker._to_uuid(raw) == expected
+    assert txt_chunker.to_uuid(raw) == expected
+    assert txt_chunker.to_uuid(raw) == expected
 
 
 def test_extract_content_hash_fallback_order(txt_chunker):
@@ -419,18 +419,18 @@ def test_extract_content_hash_fallback_order(txt_chunker):
         },
     )
     assert (
-        txt_chunker._extract_content_hash(
+        txt_chunker.extract_content_hash(
             node_with_source, {"origin": {"binary_hash": 777}}, "hello"
         )
         == "777"
     )
     assert (
-        txt_chunker._extract_content_hash(node_with_source, {}, "hello")
+        txt_chunker.extract_content_hash(node_with_source, {}, "hello")
         == "doc-hash-from-llama"
     )
 
     plain_node = TextNode(id_=str(uuid4()), text="hello")
     assert (
-        txt_chunker._extract_content_hash(plain_node, {}, "hello")
+        txt_chunker.extract_content_hash(plain_node, {}, "hello")
         == hashlib.sha256(b"hello").hexdigest()
     )

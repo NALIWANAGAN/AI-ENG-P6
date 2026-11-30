@@ -164,16 +164,16 @@ def test_helper_return_types_match_annotations(code_chunker, fake_get_parser):
     assert isinstance(code_chunker._pipeline(lang="python"), IngestionPipeline)
     assert isinstance(code_chunker._pipeline(lang=None), IngestionPipeline)
 
-    assert set(get_args(get_type_hints(CodeChunker._to_uuid)["return"])) == {
+    assert set(get_args(get_type_hints(CodeChunker.to_uuid)["return"])) == {
         UUID,
         type(None),
     }
-    assert isinstance(code_chunker._to_uuid(str(uuid4())), UUID)
-    assert code_chunker._to_uuid(None) is None
+    assert isinstance(code_chunker.to_uuid(str(uuid4())), UUID)
+    assert code_chunker.to_uuid(None) is None
 
-    assert get_type_hints(CodeChunker._extract_content_hash)["return"] is str
+    assert get_type_hints(CodeChunker.extract_content_hash)["return"] is str
     assert isinstance(
-        code_chunker._extract_content_hash(node, node.metadata, "def f(): pass"), str
+        code_chunker.extract_content_hash(node, node.metadata, "def f(): pass"), str
     )
 
 
@@ -453,8 +453,8 @@ def test_known_code_file_ignores_invalid_utf8_bytes(
 def test_non_uuid_node_ids_fall_back_deterministically_to_uuid5(code_chunker):
     raw = "custom-code-node-11"
     expected = uuid5(NAMESPACE_URL, raw)
-    assert code_chunker._to_uuid(raw) == expected
-    assert code_chunker._to_uuid(raw) == expected
+    assert code_chunker.to_uuid(raw) == expected
+    assert code_chunker.to_uuid(raw) == expected
 
 
 def test_extract_content_hash_fallback_order(code_chunker):
@@ -468,18 +468,18 @@ def test_extract_content_hash_fallback_order(code_chunker):
         },
     )
     assert (
-        code_chunker._extract_content_hash(
+        code_chunker.extract_content_hash(
             node_with_source, {"origin": {"binary_hash": 777}}, "x = 1"
         )
         == "777"
     )
     assert (
-        code_chunker._extract_content_hash(node_with_source, {}, "x = 1")
+        code_chunker.extract_content_hash(node_with_source, {}, "x = 1")
         == "doc-hash-from-llama"
     )
 
     plain_node = TextNode(id_=str(uuid4()), text="x = 1")
     assert (
-        code_chunker._extract_content_hash(plain_node, {}, "x = 1")
+        code_chunker.extract_content_hash(plain_node, {}, "x = 1")
         == hashlib.sha256(b"x = 1").hexdigest()
     )

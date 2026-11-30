@@ -22,11 +22,13 @@ class FactoryChunker:
         self.docling_image_table = PDFChunker(
             do_ocr=True,
             do_tbl_structure=True,
+            generate_picture_images=True,
             max_tokens=max_tokens,
             merge_peers=merge_peers,
         )
         self.docling_image_only = PDFChunker(
             do_ocr=True,
+            generate_picture_images=True,
             do_tbl_structure=False,
             max_tokens=max_tokens,
             merge_peers=merge_peers,
@@ -128,6 +130,7 @@ class FactoryChunker:
                 chunks = selected.chunk(
                     path=loaded.local_path,
                     source=loaded.source,
+                    content_hash=loaded.content_hash,
                 )
                 logger.info("Produced %d chunk(s) for: %s", len(chunks), loaded.source)
                 all_chunks.extend(chunks)
