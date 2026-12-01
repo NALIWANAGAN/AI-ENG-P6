@@ -2,7 +2,7 @@
     "python.analysis.indexing": false,
     "python.analysis.autoImportCompletions": false,
     "python.analysis.diagnosticMode": "openFilesOnly",
-    "python.analysis.typeCheckingMode": "basic",
+    "python.analysis.typeCheckingMode": "off",
     "python.analysis.exclude": [
         "**/.venv/**",
         "**/__pycache__/**",
@@ -11,6 +11,6 @@
     ],
     "files.watcherExclude": {
         "**/.venv/**": true,
-        "**/__pycache__/**": true
+        "**/.__pycache__/**": true
     }
 }
