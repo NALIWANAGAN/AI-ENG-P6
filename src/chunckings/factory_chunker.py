@@ -10,6 +10,8 @@ from chunckings.md_chunker import MDChunker
 from chunckings.pdf_chunker import PDFChunker
 from chunckings.schema import DocumentChunk, PDFTriage
 from chunckings.txt_chunker import TXTChunker
+from chunckings.tabular_chunker import TabularChunker
+from core.settings import settings
 from ingestions.loader import FileLoader
 
 logger = logging.getLogger(__name__)
@@ -49,6 +51,11 @@ class FactoryChunker:
             )
         )
         self.code_chunker = CodeChunker()
+        self.tabular_chunker = TabularChunker(
+                            max_tokens=512,
+                            table_format="markdown",
+                            duckdb_path=settings.DUCKDB_NAME,
+                        )
 
     def detect_file_type(self, file: Path | str) -> str:
         """Detect file type from extension."""
@@ -124,6 +131,9 @@ class FactoryChunker:
                 elif "." + file_type in EXT_TO_LANG.keys():
                     logger.info("Routing '%s' -> code_chunker", loaded.source)
                     selected = self.code_chunker
+                elif file_type in ("xlsx", "csv"):
+                    logger.info("Routing '%s' -> tabular_chunker", loaded.source)
+                    selected = self.tabular_chunker
                 else:
                     # TODO: route other file types here
                     logger.warning("Unsupported file type '%s': %s", file_type, loaded.source)
