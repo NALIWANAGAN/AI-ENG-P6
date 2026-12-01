@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     LLM_PROVIDER_URL: str = "https://openrouter.ai/api/v1"
     LLM_API_KEY: SecretStr | None = None
     VLM_MODEL_NAME: str = "nvidia/nemotron-3.5-super-vl:free"
+    
+    DUCKDB_NAME: str = "tabular_store.duckdb"
 
 
 settings = Settings()
