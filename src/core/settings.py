@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     VLM_MODEL_NAME: str = "nvidia/nemotron-3.5-super-vl:free"
     
     DUCKDB_NAME: str = "tabular_store.duckdb"
+    
+    # QDrant db
+    QDRANT_API_KEY: SecretStr | None = None
+    QDRANT_CLUSTER_ENDPOINT: str | None = None
 
 
 settings = Settings()
