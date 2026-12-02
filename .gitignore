@@ -1,5 +1,5 @@
 notebook_tests/
-
+tabular_store.duckdb
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
