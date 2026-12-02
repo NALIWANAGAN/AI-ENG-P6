@@ -743,5 +743,5 @@ def test_headings_with_only_empty_strings_produces_none_path(pdf_chunker):
 def test_build_asset_id_produces_bucket_safe_ids(
     pdf_chunker, source, content_hash, counter, expected
 ):
-    assert get_type_hints(PDFChunker._build_asset_id)["return"] is str
-    assert pdf_chunker._build_asset_id(source, content_hash, counter) == expected
+    assert get_type_hints(PDFChunker.build_asset_id)["return"] is str
+    assert pdf_chunker.build_asset_id(source, content_hash, counter) == expected

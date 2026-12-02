@@ -287,7 +287,7 @@ def make_fake_httpx_stream(
 
 @pytest.fixture(autouse=True)
 def stub_vlm_client(monkeypatch):
-    """Replace AsyncOpenAI in pdf_chunker for every test — zero external LLM calls or secrets."""
+    """Replace AsyncOpenAI in BaseChunker for every test — zero external LLM calls or secrets."""
     FakeAsyncOpenAI.instances = []
     FakeAsyncOpenAI.default_description = (
         "Bar chart comparing four retrieval pipeline metrics across categories. "
@@ -295,7 +295,7 @@ def stub_vlm_client(monkeypatch):
         "Main takeaway: performance improves consistently across stages."
     )
     FakeAsyncOpenAI.next_side_effect = None
-    monkeypatch.setattr("chunckings.pdf_chunker.AsyncOpenAI", FakeAsyncOpenAI)
+    monkeypatch.setattr("chunckings.base.AsyncOpenAI", FakeAsyncOpenAI)
     return FakeAsyncOpenAI
 
 
@@ -834,8 +834,8 @@ def test_factory_reuse_has_no_state_leakage_across_calls_and_errors(
 ):
     md_file = tmp_path / "first.md"
     md_file.write_text("# First\n\nAlpha content.", encoding="utf-8")
-    bad_file = tmp_path / "unsupported.csv"
-    bad_file.write_text("col1,col2\n1,2\n", encoding="utf-8")
+    bad_file = tmp_path / "unsupported.docx"
+    bad_file.write_text("unsupported content", encoding="utf-8")
     table_pdf = make_table_only_pdf(tmp_path / "repeat_table.pdf")
 
     first = factory.factory_chunker(md_file)
@@ -865,7 +865,7 @@ def test_factory_raises_file_not_found_for_missing_path(
         factory.factory_chunker(tmp_path / "missing_file.md")
 
 
-@pytest.mark.parametrize("filename", ["data.csv", "sheet.xlsx", "doc.docx", "README"])
+@pytest.mark.parametrize("filename", ["slides.pptx", "book.epub", "doc.docx", "README"])
 def test_factory_raises_value_error_for_unsupported_file_types(
     factory: FactoryChunker, tmp_path: Path, filename: str
 ):

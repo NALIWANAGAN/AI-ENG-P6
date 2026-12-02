@@ -55,6 +55,7 @@ class FactoryChunker:
                             max_tokens=512,
                             table_format="markdown",
                             duckdb_path=settings.DUCKDB_NAME,
+                            extract_images=True
                         )
 
     def detect_file_type(self, file: Path | str) -> str:

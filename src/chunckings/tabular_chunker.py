@@ -7,9 +7,9 @@ import subprocess
 import tempfile
 from collections import deque
 from dataclasses import dataclass, field
+from io import BytesIO
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import unquote, urlparse
 from uuid import UUID
 
 import duckdb
@@ -18,8 +18,9 @@ import pandas as pd
 import tiktoken
 from openpyxl.chartsheet.chartsheet import Chartsheet
 from openpyxl.worksheet.worksheet import Worksheet
+from PIL import Image, UnidentifiedImageError
 
-from chunckings.base import BaseChunker
+from chunckings.base import BaseChunker, ImageTask
 from chunckings.schema import AssetMetadata, DocumentChunk, DocumentMetadata
 
 logger = logging.getLogger(__name__)
@@ -50,6 +51,7 @@ class TabularChunker(BaseChunker):
         table_format: Literal["markdown", "html"] = "markdown",
         recalc_formulas: bool = True,
         resolve_foreign_keys: bool = True,
+        extract_images: bool = False,
         duckdb_path: Path | str | None = None,
     ):
         super().__init__(path=path, source=source)
@@ -58,6 +60,7 @@ class TabularChunker(BaseChunker):
         self.table_format = table_format
         self.recalc_formulas = recalc_formulas
         self.resolve_foreign_keys = resolve_foreign_keys
+        self.extract_images = extract_images
         self.duckdb_path: Path | None = Path(duckdb_path) if duckdb_path else None
         self._enc = tiktoken.get_encoding("cl100k_base")
 
@@ -83,14 +86,15 @@ class TabularChunker(BaseChunker):
         )
         doc_source = resolved_source[:500]
         file_hash = content_hash if content_hash is not None else self._file_sha256(target)
-        source_slug = self._slugify(self._extract_source_stem(doc_source), fallback="doc")
+        source_slug = self._slugify(self.extract_source_stem(doc_source), fallback="doc")
 
         suffix = target.suffix.lower()
         chart_chunks: list[DocumentChunk] = []
+        image_tasks: list[ImageTask] = []
         if suffix in (".csv", ".tsv"):
             blocks = self._load_csv_blocks(target)
         elif suffix in (".xlsx", ".xlsm"):
-            blocks, chart_chunks = self._load_excel_blocks(
+            blocks, chart_chunks, image_tasks = self._load_excel_blocks(
                 file_path=target,
                 doc_source=doc_source,
                 file_hash=file_hash,
@@ -150,7 +154,7 @@ class TabularChunker(BaseChunker):
                 continue
 
             asset_counter += 1
-            asset_id = self._build_asset_id(
+            asset_id = self.build_asset_id(
                 source=doc_source,
                 content_hash=file_hash,
                 asset_counter=asset_counter,
@@ -206,12 +210,27 @@ class TabularChunker(BaseChunker):
         for chart_chunk in chart_chunks:
             asset_counter += 1
             if chart_chunk.asset_metadata is not None:
-                chart_chunk.asset_metadata.asset_id = self._build_asset_id(
+                chart_chunk.asset_metadata.asset_id = self.build_asset_id(
                     source=doc_source,
                     content_hash=file_hash,
                     asset_counter=asset_counter,
                 )
             chunks.append(chart_chunk)
+
+        # Assign sequential bucket-safe asset IDs to attached Excel images & enrich via VLM
+        if self.extract_images and image_tasks:
+            for task in image_tasks:
+                asset_counter += 1
+                if task.chunk.asset_metadata is not None:
+                    task.chunk.asset_metadata.asset_id = self.build_asset_id(
+                        source=doc_source,
+                        content_hash=file_hash,
+                        asset_counter=asset_counter,
+                    )
+            image_chunks = self.run_async(
+                self.describe_image_chunks(image_tasks, image_from_pdf=False)
+            )
+            chunks.extend(image_chunks)
 
         return chunks
 
@@ -221,29 +240,6 @@ class TabularChunker(BaseChunker):
     def _slugify(self, value: str, fallback: str = "table") -> str:
         slug = re.sub(r"[^a-zA-Z0-9]+", "_", value.strip().lower()).strip("_")
         return slug or fallback
-
-    def _extract_source_stem(self, source: str) -> str:
-        raw_path = (
-            unquote(urlparse(source).path)
-            if source.startswith(("http://", "https://"))
-            else source
-        )
-        filename = raw_path.replace("\\", "/").rsplit("/", 1)[-1]
-        return Path(filename).stem if filename else ""
-
-    def _build_asset_id(
-        self,
-        source: str,
-        content_hash: str | None,
-        asset_counter: int,
-    ) -> str:
-        """Build a bucket-safe asset ID: ``{slug}_{short_hash}_{counter:03d}``."""
-        stem = self._extract_source_stem(source)
-        slug = re.sub(r"[^a-z0-9]+", "-", stem.lower()).strip("-")[:40] or "doc"
-        short_hash = re.sub(r"[^a-z0-9]", "", (content_hash or "").lower())[:12]
-        if short_hash:
-            return f"{slug}_{short_hash}_{asset_counter:03d}"
-        return f"{slug}_{asset_counter:03d}"
 
     def _require_uuid(self, raw_id: str) -> UUID:
         uid = self.to_uuid(raw_id)
@@ -363,7 +359,7 @@ class TabularChunker(BaseChunker):
         file_path: Path,
         doc_source: str,
         file_hash: str,
-    ) -> tuple[list[DetectedBlock], list[DocumentChunk]]:
+    ) -> tuple[list[DetectedBlock], list[DocumentChunk], list[ImageTask]]:
         with tempfile.TemporaryDirectory() as tmp_dir:
             wb_val = openpyxl.load_workbook(file_path, data_only=True)
             wb_raw = openpyxl.load_workbook(file_path, data_only=False)
@@ -379,6 +375,7 @@ class TabularChunker(BaseChunker):
 
                 blocks: list[DetectedBlock] = []
                 chart_chunks: list[DocumentChunk] = []
+                image_tasks: list[ImageTask] = []
                 seen_table_names: dict[str, int] = {}
 
                 for s_idx, s_name in enumerate(wb_val.sheetnames, start=1):
@@ -408,6 +405,7 @@ class TabularChunker(BaseChunker):
                         if coord not in grid:
                             grid[coord] = raw_v
 
+                    sheet_blocks: list[DetectedBlock] = []
                     for b_idx, bounds in enumerate(self._find_islands(grid), start=1):
                         blk = self._parse_island(
                             sheet_name=s_name,
@@ -422,9 +420,24 @@ class TabularChunker(BaseChunker):
                             seen_table_names[blk.table_name] = count + 1
                             if count > 0:
                                 blk.table_name = f"{blk.table_name}_{count + 1}"
+                        sheet_blocks.append(blk)
                         blocks.append(blk)
 
-                return blocks, chart_chunks
+                    # Extract attached images while the workbook zip stream is still open
+                    if self.extract_images:
+                        image_tasks.extend(
+                            self._extract_image_tasks(
+                                ws=ws_val,
+                                sheet_name=s_name,
+                                sheet_idx=s_idx,
+                                doc_source=doc_source,
+                                file_hash=file_hash,
+                                grid=grid,
+                                sheet_blocks=sheet_blocks,
+                            )
+                        )
+
+                return blocks, chart_chunks, image_tasks
             finally:
                 wb_val.close()
                 wb_raw.close()
@@ -1099,7 +1112,7 @@ class TabularChunker(BaseChunker):
                     ),
                     asset_metadata=AssetMetadata(
                         bbox=bbox,
-                        asset_id=self._build_asset_id(
+                        asset_id=self.build_asset_id(
                             source=doc_source,
                             content_hash=file_hash,
                             asset_counter=idx,
@@ -1158,3 +1171,156 @@ class TabularChunker(BaseChunker):
                 if formula is not None:
                     return str(formula)
         return None
+
+    def _extract_image_tasks(
+        self,
+        ws: Worksheet,
+        sheet_name: str,
+        sheet_idx: int,
+        doc_source: str,
+        file_hash: str,
+        grid: dict[tuple[int, int], Any],
+        sheet_blocks: list[DetectedBlock],
+    ) -> list[ImageTask]:
+        """Extract attached non-native worksheet images with surrounding cell/sheet context."""
+        image_tasks: list[ImageTask] = []
+        raw_images: list[Any] = list(getattr(ws, "_images", []))
+
+        for idx, xl_img in enumerate(raw_images, start=1):
+            try:
+                raw_bytes: bytes = xl_img._data()
+                with Image.open(BytesIO(raw_bytes)) as opened:
+                    pil_img = opened.copy()
+            except (UnidentifiedImageError, OSError, AttributeError, ValueError) as exc:
+                logger.warning(
+                    "Skipping unreadable image #%d on sheet '%s': %s",
+                    idx,
+                    sheet_name,
+                    exc,
+                )
+                continue
+
+            if not self.is_meaningful_image(pil_img):
+                continue
+
+            anchor_obj = getattr(xl_img, "anchor", None)
+            from_anchor = getattr(anchor_obj, "_from", None)
+            to_anchor = getattr(anchor_obj, "to", None)
+            if from_anchor is not None:
+                end_anchor = to_anchor if to_anchor is not None else from_anchor
+                bbox = [
+                    int(from_anchor.col) + 1,
+                    int(from_anchor.row) + 1,
+                    int(end_anchor.col) + 1,
+                    int(end_anchor.row) + 1,
+                ]
+            else:
+                bbox = []
+
+            hierarchy_path, caption, context_hint = self._extract_image_context(
+                sheet_name=sheet_name,
+                bbox=bbox,
+                grid=grid,
+                sheet_blocks=sheet_blocks,
+            )
+
+            img_chunk = DocumentChunk(
+                id=self._require_uuid(f"{doc_source}:{sheet_name}:image:{idx}"),
+                type="image",
+                embed_text=caption,
+                content=caption,
+                metadata=DocumentMetadata(
+                    source=doc_source,
+                    page=sheet_idx,
+                    path=hierarchy_path,
+                    content_hash=file_hash,
+                ),
+                asset_metadata=AssetMetadata(
+                    bbox=bbox,
+                    asset_id=self.build_asset_id(
+                        source=doc_source,
+                        content_hash=file_hash,
+                        asset_counter=idx,
+                    ),
+                    asset_key=None,
+                ),
+            )
+            image_tasks.append(
+                ImageTask(
+                    chunk=img_chunk,
+                    image=pil_img,
+                    caption=caption,
+                    context_hint=context_hint,
+                )
+            )
+
+        return image_tasks
+
+    def _extract_image_context(
+        self,
+        sheet_name: str,
+        bbox: list[int],
+        grid: dict[tuple[int, int], Any],
+        sheet_blocks: list[DetectedBlock],
+    ) -> tuple[str, str | None, str]:
+        """Gather nearby cell text and sheet block titles around an attached image."""
+        nearby_texts: list[str] = []
+        seen_texts: set[str] = set()
+
+        if len(bbox) == 4:
+            min_c, min_r, max_c, _ = bbox
+            # Cells up to 3 rows directly above the image
+            for r in range(max(1, min_r - 3), min_r):
+                for c in range(max(1, min_c - 1), max_c + 2):
+                    val = grid.get((r, c))
+                    if val is not None:
+                        s = str(val).strip()
+                        if s and s not in seen_texts:
+                            seen_texts.add(s)
+                            nearby_texts.append(s)
+            # Cells up to 2 columns to the left of the image top-left
+            for r in range(min_r, min_r + 2):
+                for c in range(max(1, min_c - 2), min_c):
+                    val = grid.get((r, c))
+                    if val is not None:
+                        s = str(val).strip()
+                        if s and s not in seen_texts:
+                            seen_texts.add(s)
+                            nearby_texts.append(s)
+
+        # Find nearest titled block on the same sheet above or near the image
+        nearest_title: str | None = None
+        block_titles: list[str] = []
+        img_top_row = bbox[1] if len(bbox) == 4 else None
+        best_dist: int | None = None
+
+        for blk in sheet_blocks:
+            title = blk.title.strip() if blk.title else ""
+            if title and title != sheet_name and title not in block_titles:
+                block_titles.append(title)
+            if title and title != sheet_name and img_top_row is not None and len(blk.bbox) == 4:
+                blk_bottom_row = blk.bbox[3]
+                if blk_bottom_row <= img_top_row:
+                    dist = img_top_row - blk_bottom_row
+                    if best_dist is None or dist < best_dist:
+                        best_dist = dist
+                        nearest_title = title
+
+        hierarchy_path = (
+            f"{sheet_name} > {nearest_title} > Image"
+            if nearest_title
+            else f"{sheet_name} > Image"
+        )
+
+        caption: str | None = None
+        if nearby_texts:
+            joined = " | ".join(nearby_texts)
+            caption = joined[:160]
+
+        context_lines = [f"Sheet: {sheet_name}", f"Section: {hierarchy_path}"]
+        if block_titles:
+            context_lines.append(f"Sheet tables/sections: {', '.join(block_titles[:6])}")
+        if nearby_texts:
+            context_lines.append(f"Nearby cells: {' | '.join(nearby_texts)[:300]}")
+
+        return hierarchy_path, caption, "\n".join(context_lines)

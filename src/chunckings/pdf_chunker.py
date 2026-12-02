@@ -1,15 +1,7 @@
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import re
 from typing import Any
-from urllib.parse import unquote, urlparse
 from uuid import uuid4
-import asyncio
-import base64
-from io import BytesIO
-from PIL import Image
 
-from openai import APIConnectionError, APITimeoutError, AsyncOpenAI, InternalServerError, RateLimitError
 import tiktoken
 from docling_core.transforms.chunker.hybrid_chunker import HybridChunker
 from docling.datamodel.base_models import InputFormat
@@ -22,23 +14,11 @@ from llama_index.core.schema import BaseNode, Document as LIDocument, MetadataMo
 from llama_index.node_parser.docling import DoclingNodeParser
 from llama_index.readers.docling import DoclingReader
 
-from chunckings.base import BaseChunker
+from chunckings.base import BaseChunker, ImageTask
 from chunckings.schema import AssetMetadata, DocumentChunk, DocumentMetadata
-from clients.openai_client import model_client
-from core.settings import settings
-import logging
 
 _TABLE_LABELS = {DocItemLabel.TABLE.value}
 _IMAGE_LABELS = {DocItemLabel.PICTURE.value, DocItemLabel.CHART.value}
-
-MODEL_CLIENT_ERROR = (
-    RateLimitError,
-    InternalServerError,
-    APITimeoutError,
-    APIConnectionError,
-)
-
-logger = logging.getLogger(__name__)
 
 class PDFChunker(BaseChunker):
     """Convert and chunk a PDF document into ``list[DocumentChunk]``."""
@@ -123,7 +103,9 @@ class PDFChunker(BaseChunker):
                 content_hash=content_hash,
             )
             if image_tasks:
-                image_chunks = self._run_async(self._describe_image_chunks(image_tasks))
+                image_chunks = self.run_async(self.describe_image_chunks(
+                    image_tasks, image_from_pdf=True
+                ))
                 chunks.extend(image_chunks)
 
         return chunks
@@ -181,7 +163,7 @@ class PDFChunker(BaseChunker):
             preferred_labels = _TABLE_LABELS if chunk_type == "table" else _IMAGE_LABELS
             asset_metadata = AssetMetadata(
                 bbox=self._extract_bbox(doc_items, preferred_labels=preferred_labels),
-                asset_id=self._build_asset_id(
+                asset_id=self.build_asset_id(
                     source=source,
                     content_hash=doc_metadata.content_hash,
                     asset_counter=asset_counter,
@@ -209,9 +191,9 @@ class PDFChunker(BaseChunker):
         source: str,
         asset_counter: int,
         content_hash: str | None = None,
-    ) -> tuple[list[tuple[DocumentChunk, Image.Image]], int]:
-        """Extract meaningful cropped PIL images from Docling JSON docs into image chunks."""
-        image_tasks: list[tuple[DocumentChunk, Image.Image]] = []
+    ) -> tuple[list[ImageTask], int]:
+        """Extract meaningful cropped PIL images from Docling JSON docs into ImageTasks."""
+        image_tasks: list[ImageTask] = []
 
         for li_doc in docs:
             dl_doc = DoclingDocument.model_validate_json(li_doc.get_content())
@@ -225,7 +207,7 @@ class PDFChunker(BaseChunker):
 
             for pic in dl_doc.pictures:
                 pil_img = pic.get_image(dl_doc)
-                if pil_img is None or not self._is_meaningful_image(pil_img):
+                if pil_img is None or not self.is_meaningful_image(pil_img):
                     continue
 
                 page: int | None = None
@@ -257,7 +239,7 @@ class PDFChunker(BaseChunker):
                     ),
                     asset_metadata=AssetMetadata(
                         bbox=bbox,
-                        asset_id=self._build_asset_id(
+                        asset_id=self.build_asset_id(
                             source=source,
                             content_hash=doc_hash,
                             asset_counter=asset_counter,
@@ -265,144 +247,15 @@ class PDFChunker(BaseChunker):
                         asset_key=None,
                     ),
                 )
-                image_tasks.append((img_chunk, pil_img))
+                image_tasks.append(
+                    ImageTask(
+                        chunk=img_chunk,
+                        image=pil_img,
+                        caption=caption,
+                    )
+                )
 
         return image_tasks, asset_counter
-
-
-    def _run_async(self, coro: Any) -> Any:
-        """Run an async coroutine safely from both normal scripts and Jupyter notebooks."""
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            return asyncio.run(coro)
-
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            return pool.submit(asyncio.run, coro).result()
-
-
-    async def _describe_image_chunks(
-        self,
-        image_tasks: list[tuple[DocumentChunk, Image.Image]],
-        vlm_client: AsyncOpenAI | None = None,
-        vlm_name: str = settings.VLM_MODEL_NAME,
-        max_concurrency: int = 5
-    ) -> list[DocumentChunk]:
-        """Pass a cropped image to VLM to generate description."""
-        sem = asyncio.Semaphore(max_concurrency) # allow 5 concurrency throughput
-        owns_client = vlm_client is None
-        client = (
-            AsyncOpenAI(
-                base_url=str(model_client.base_url),
-                api_key=model_client.api_key,
-            )
-            if owns_client
-            else vlm_client
-        )
-
-        async def _enrich(chunk: DocumentChunk, img: Image.Image) -> DocumentChunk | None:
-            if not self._is_meaningful_image(img):
-                return None
-
-            b64 = self._encode_png_b64(img)
-            caption = chunk.content.strip() if chunk.content else None
-            context_hint = f"Section: {chunk.metadata.path or 'No section belong.'}"
-            if caption:
-                context_hint += f"\nCaption: {caption}"
-
-            async with sem:
-                try:
-                    vlm_res = await client.chat.completions.create(
-                        model=vlm_name,
-                        temperature=0.0,
-                        messages=[
-                            {
-                                "role": "user",
-                                "content": [
-                                    {
-                                        "type": "text",
-                                        "text": (
-                                            f"{context_hint}\n\n"
-                                            "Describe this figure for search retrieval."
-                                            "Your description will be use as embedding."
-                                            "Identify the chart/diagram/etc..., transcribe all key labels, "
-                                            "metrics, and entities, and state the main takeaway in 3-5 concise sentences."
-                                            "Use a strong keyword for strong semantic search."
-                                            "Respond only with your raw description, NO opening/closing remarks."
-                                        ),
-                                    },
-                                    {
-                                        "type": "image_url",
-                                        "image_url": {"url": f"data:image/png;base64,{b64}"},
-                                    },
-                                ],
-                            }
-                        ],
-                    )
-
-                    raw_content = vlm_res.choices[0].message.content
-                    description = (raw_content or "").strip() or caption
-                    if description:
-                        chunk.content = description
-                        parts = [
-                            p
-                            for p in (
-                                chunk.metadata.path,
-                                caption if caption and caption != description else None,
-                                description,
-                            )
-                            if p
-                        ]
-                        chunk.embed_text = "\n".join(parts)
-                    return chunk
-                except MODEL_CLIENT_ERROR as exc:
-                    logger.error("LLM provider error. Either rate limit, malformed api or server error. Check: %s", type(exc).__name__)
-                    raise
-
-        try:
-            res = await asyncio.gather(*(_enrich(chunk, img) for chunk, img in image_tasks))
-        finally:
-            if owns_client:
-                await client.close()
-
-        return [r for r in res if r is not None]
-        
-        
-    def _encode_png_b64(self, img: Image.Image) -> str:
-        buf = BytesIO()
-        img.save(buf, format="PNG")
-        return base64.b64encode(buf.getvalue()).decode("ascii")    
-        
-        
-    def _is_meaningful_image(
-        self, img: Image.Image, 
-        min_px: int = 100, max_ratio: float = 10.0
-    ) -> bool:
-        w, h = img.size
-        if w < min_px or h < min_px:
-            return False
-        return max(w / h, h / w) <= max_ratio
-
-
-    def _build_asset_id(
-        self,
-        source: str,
-        content_hash: str | None,
-        asset_counter: int,
-    ) -> str:
-        """Build a bucket-safe asset ID: ``{slug}_{short_hash}_{counter:03d}``."""
-        raw_path = (
-            unquote(urlparse(source).path)
-            if source.startswith(("http://", "https://"))
-            else source
-        )
-        filename = raw_path.replace("\\", "/").rsplit("/", 1)[-1]
-        stem = Path(filename).stem if filename else ""
-        slug = re.sub(r"[^a-z0-9]+", "-", stem.lower()).strip("-")[:40] or "doc"
-        short_hash = re.sub(r"[^a-z0-9]", "", (content_hash or "").lower())[:12]
-        if short_hash:
-            return f"{slug}_{short_hash}_{asset_counter:03d}"
-        return f"{slug}_{asset_counter:03d}"
 
 
     def _resolve_chunk_type(self, doc_items: list[dict[str, Any]]) -> str:
