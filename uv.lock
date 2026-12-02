@@ -1339,6 +1339,7 @@ dependencies = [
     { name = "llama-index-embeddings-huggingface" },
     { name = "llama-index-node-parser-docling" },
     { name = "llama-index-readers-docling" },
+    { name = "llama-index-vector-stores-qdrant" },
     { name = "openai" },
     { name = "openpyxl" },
     { name = "pandas" },
@@ -1365,6 +1366,7 @@ requires-dist = [
     { name = "llama-index-embeddings-huggingface", specifier = ">=0.9.0" },
     { name = "llama-index-node-parser-docling", specifier = ">=0.6.0" },
     { name = "llama-index-readers-docling", specifier = ">=0.6.0" },
+    { name = "llama-index-vector-stores-qdrant", specifier = ">=0.11.0" },
     { name = "openai", specifier = ">=3.60.0" },
     { name = "openpyxl", specifier = ">=3.1.5" },
     { name = "pandas", specifier = ">=3.1.1" },
@@ -1709,6 +1711,20 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/ae/f5/5d1ca38055abe56d108ea8ebaeaf15a25670d1bae32f5783b814e4e5b3cb/llama_index_readers_docling-0.6.0.tar.gz", hash = "sha256:2748c75d766b07c5cc09d0d65323101973af314c82b8207090e571abc2f14596", size = 4933, upload-time = "2026-11-14T02:24:58.366Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e3/9d/fa6be3298213940c9ea4ad0f3175647bfde091c834318e7ce4deb61486c1/llama_index_readers_docling-0.6.0-py3-none-any.whl", hash = "sha256:8e2ba7925b6416f81366b5aaa300f28c412cd107695f78adff966a1492134ce8", size = 4387, upload-time = "2026-11-14T02:24:57.104Z" },
+]
+
+[[package]]
+name = "llama-index-vector-stores-qdrant"
+version = "0.11.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "grpcio" },
+    { name = "llama-index-core" },
+    { name = "qdrant-client" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/df/ff/648de6aa127d6cc902a32597620e81a8c077adbe26d1f05a8a4dbf22dbc8/llama_index_vector_stores_qdrant-0.11.0.tar.gz", hash = "sha256:0a8abae01901fb8f42bfe2cc2edaa99cea834c05b2a943b1c255e8e9d620c1b4", size = 14776, upload-time = "2026-11-14T02:39:04.829Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/85/7b/a1112df3c3b1787ea2c8945513b2bafad8a79ce4d0dcd34a8c876821abb9/llama_index_vector_stores_qdrant-0.11.0-py3-none-any.whl", hash = "sha256:d43fc49c1ab1cc6d51547f933adb1e6e88b3ef7d1639deab1674e34d0bdb56d2", size = 15053, upload-time = "2026-11-14T02:39:03.919Z" },
 ]
 
 [[package]]

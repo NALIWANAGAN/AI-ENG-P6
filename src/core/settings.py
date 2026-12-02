@@ -20,6 +20,10 @@ class Settings(BaseSettings):
     LLM_API_KEY: SecretStr | None = None
     VLM_MODEL_NAME: str = "nvidia/nemotron-3.5-super-vl:free"
     
+    EMBEDDING_MODEL_PROVIDER_URL: str = "https://openrouter.ai/api/v1"
+    EMBEDDING_MODEL_API_KEY: SecretStr | None = None
+    EMBEDDING_MODEL_NAME: str = "qwen/qwen3-embedding-8b:free"
+    
     DUCKDB_NAME: str = "tabular_store.duckdb"
     
     # QDrant db
