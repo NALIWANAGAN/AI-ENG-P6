@@ -23,7 +23,8 @@ class AssetMetadata(BaseModel):
 
 
 class DocumentChunk(BaseModel):
-    id: UUID
+    id: UUID = Field(description="Chunk ID")
+    document_id: UUID = Field(description="Document/File ID")
     type: str = Field(default="text", description="Chunk type: text | table | image") 
     embed_text: str | None = None
     content: str | None  = Field(default=None, description="Chunk content: text or table: <table>...</table>")

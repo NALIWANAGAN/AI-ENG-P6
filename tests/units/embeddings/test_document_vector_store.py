@@ -41,6 +41,7 @@ def make_embedded_chunk(
     )
     chunk = DocumentChunk(
         id=uuid4(),
+        document_id=uuid4(),
         type=chunk_type,
         embed_text=embed_text,
         content=content,

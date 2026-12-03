@@ -152,13 +152,16 @@ def test_chunk_return_type_matches_annotation(sample_py_file, fake_get_parser):
     assert isinstance(result, list)
     assert len(result) > 0
     assert all(isinstance(item, DocumentChunk) for item in result)
+    assert all(isinstance(item.document_id, UUID) for item in result)
+    assert len({item.document_id for item in result}) == 1
 
 
 def test_helper_return_types_match_annotations(code_chunker, fake_get_parser):
     node = TextNode(id_=str(uuid4()), text="def f(): return 1")
+    doc_id = uuid4()
 
     assert get_type_hints(CodeChunker._node_to_chunk)["return"] is DocumentChunk
-    assert isinstance(code_chunker._node_to_chunk(node, "app.py"), DocumentChunk)
+    assert isinstance(code_chunker._node_to_chunk(doc_id, node, "app.py"), DocumentChunk)
 
     assert get_type_hints(CodeChunker._pipeline)["return"] is IngestionPipeline
     assert isinstance(code_chunker._pipeline(lang="python"), IngestionPipeline)
@@ -341,10 +344,12 @@ def test_chunk_raises_value_error_when_overlap_exceeds_chunk_size_on_fallback(
 
 def test_schema_min_empty_node_and_all_optionals_none(code_chunker):
     node = TextNode(id_=str(uuid4()), text="", metadata={})
+    doc_id = uuid4()
 
-    chunk = code_chunker._node_to_chunk(node=node, source="")
+    chunk = code_chunker._node_to_chunk(document_id=doc_id, node=node, source="")
 
     assert isinstance(chunk, DocumentChunk)
+    assert chunk.document_id == doc_id
     assert chunk.type == "code"
     assert chunk.content is None
     assert chunk.embed_text is None
@@ -390,9 +395,11 @@ def test_schema_max_all_fields_populated(code_chunker):
         },
     )
 
-    chunk = code_chunker._node_to_chunk(node=node, source="src/main.py")
+    doc_id = uuid4()
+    chunk = code_chunker._node_to_chunk(document_id=doc_id, node=node, source="src/main.py")
 
     assert chunk.id == UUID(node_uuid)
+    assert chunk.document_id == doc_id
     assert chunk.type == "code"
     assert chunk.content == "def main():\n    return 0"
     assert chunk.embed_text == "def main():\n    return 0"

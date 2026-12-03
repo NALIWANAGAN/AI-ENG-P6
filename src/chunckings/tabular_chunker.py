@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import duckdb
 import openpyxl
@@ -89,6 +89,7 @@ class TabularChunker(BaseChunker):
         source_slug = self._slugify(self.extract_source_stem(doc_source), fallback="doc")
 
         suffix = target.suffix.lower()
+        document_id = uuid4()
         chart_chunks: list[DocumentChunk] = []
         image_tasks: list[ImageTask] = []
         if suffix in (".csv", ".tsv"):
@@ -98,6 +99,7 @@ class TabularChunker(BaseChunker):
                 file_path=target,
                 doc_source=doc_source,
                 file_hash=file_hash,
+                document_id=document_id,
             )
         else:
             raise ValueError(f"Unsupported tabular format: {suffix}")
@@ -136,6 +138,7 @@ class TabularChunker(BaseChunker):
                 )
                 chunks.append(
                     DocumentChunk(
+                        document_id=document_id,
                         id=cid,
                         type="text",
                         embed_text=f"{base_path}\n{text}",
@@ -171,6 +174,7 @@ class TabularChunker(BaseChunker):
             )
             chunks.append(
                 DocumentChunk(
+                    document_id=document_id,
                     id=parent_id,
                     type="text",
                     embed_text=f"{base_path} > Schema\n{profile_text}",
@@ -194,6 +198,7 @@ class TabularChunker(BaseChunker):
 
             # Level 1: Adaptive child chunks (whole small table OR schema-aware entity/period groups)
             child_chunks = self._emit_table_children(
+                document_id=document_id,
                 blk=blk,
                 enriched_df=enriched_df,
                 fks=fks,
@@ -359,6 +364,7 @@ class TabularChunker(BaseChunker):
         file_path: Path,
         doc_source: str,
         file_hash: str,
+        document_id: UUID,
     ) -> tuple[list[DetectedBlock], list[DocumentChunk], list[ImageTask]]:
         with tempfile.TemporaryDirectory() as tmp_dir:
             wb_val = openpyxl.load_workbook(file_path, data_only=True)
@@ -391,6 +397,7 @@ class TabularChunker(BaseChunker):
                                 sheet_idx=s_idx,
                                 doc_source=doc_source,
                                 file_hash=file_hash,
+                                document_id=document_id,
                             )
                         )
 
@@ -432,6 +439,7 @@ class TabularChunker(BaseChunker):
                                 sheet_idx=s_idx,
                                 doc_source=doc_source,
                                 file_hash=file_hash,
+                                document_id=document_id,
                                 grid=grid,
                                 sheet_blocks=sheet_blocks,
                             )
@@ -956,6 +964,7 @@ class TabularChunker(BaseChunker):
 
     def _emit_table_children(
         self,
+        document_id: UUID,
         blk: DetectedBlock,
         enriched_df: pd.DataFrame,
         fks: dict[str, tuple[DetectedBlock, str]],
@@ -978,6 +987,7 @@ class TabularChunker(BaseChunker):
                 )
                 children.append(
                     DocumentChunk(
+                        document_id=document_id,
                         id=cid,
                         type="table",
                         embed_text=f"{base_path}{suffix}\n{summary}",
@@ -1029,6 +1039,7 @@ class TabularChunker(BaseChunker):
                     )
                     children.append(
                         DocumentChunk(
+                            document_id=document_id,
                             id=cid,
                             type="table",
                             embed_text=f"{path_str}\n{summary}",
@@ -1062,6 +1073,7 @@ class TabularChunker(BaseChunker):
         sheet_idx: int,
         doc_source: str,
         file_hash: str,
+        document_id: UUID,
     ) -> list[DocumentChunk]:
         chunks: list[DocumentChunk] = []
         raw_charts: list[Any] = list(getattr(ws, "_charts", []))
@@ -1100,6 +1112,7 @@ class TabularChunker(BaseChunker):
 
             chunks.append(
                 DocumentChunk(
+                    document_id=document_id,
                     id=self._require_uuid(f"{doc_source}:{sheet_name}:chart:{idx}"),
                     type="text",
                     embed_text=f"{sheet_name} > Chart > {title}\n{text}",
@@ -1179,6 +1192,7 @@ class TabularChunker(BaseChunker):
         sheet_idx: int,
         doc_source: str,
         file_hash: str,
+        document_id: UUID,
         grid: dict[tuple[int, int], Any],
         sheet_blocks: list[DetectedBlock],
     ) -> list[ImageTask]:
@@ -1225,6 +1239,7 @@ class TabularChunker(BaseChunker):
             )
 
             img_chunk = DocumentChunk(
+                document_id=document_id,
                 id=self._require_uuid(f"{doc_source}:{sheet_name}:image:{idx}"),
                 type="image",
                 embed_text=caption,

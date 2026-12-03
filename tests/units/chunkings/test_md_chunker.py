@@ -109,6 +109,8 @@ def test_chunk_return_type_matches_annotation(sample_md_file):
     assert isinstance(result, list)
     assert len(result) > 0
     assert all(isinstance(item, DocumentChunk) for item in result)
+    assert all(isinstance(item.document_id, UUID) for item in result)
+    assert len({item.document_id for item in result}) == 1
 
 
 def test_helper_return_types_match_annotations(md_chunker):
@@ -117,9 +119,10 @@ def test_helper_return_types_match_annotations(md_chunker):
         text="Body paragraph",
         metadata={"header_path": "/Results/Model Comparison/"},
     )
+    doc_id = uuid4()
 
     assert get_type_hints(MDChunker._node_to_chunk)["return"] is DocumentChunk
-    assert isinstance(md_chunker._node_to_chunk(node, "guide.md"), DocumentChunk)
+    assert isinstance(md_chunker._node_to_chunk(doc_id, node, "guide.md"), DocumentChunk)
 
     assert get_type_hints(MDChunker._pipeline)["return"] is IngestionPipeline
     assert isinstance(md_chunker._pipeline(), IngestionPipeline)
@@ -267,10 +270,12 @@ def test_chunk_propagates_liteparse_error_for_pdf(md_chunker, monkeypatch):
 
 def test_schema_min_empty_node_and_all_optionals_none(md_chunker):
     node = TextNode(id_=str(uuid4()), text="", metadata={})
+    doc_id = uuid4()
 
-    chunk = md_chunker._node_to_chunk(node=node, source="")
+    chunk = md_chunker._node_to_chunk(document_id=doc_id, node=node, source="")
 
     assert isinstance(chunk, DocumentChunk)
+    assert chunk.document_id == doc_id
     assert chunk.type == "text"
     assert chunk.content is None
     assert chunk.embed_text is None
@@ -319,9 +324,11 @@ def test_schema_max_all_fields_populated(md_chunker):
         },
     )
 
-    chunk = md_chunker._node_to_chunk(node=node, source="docs/full.md")
+    doc_id = uuid4()
+    chunk = md_chunker._node_to_chunk(document_id=doc_id, node=node, source="docs/full.md")
 
     assert chunk.id == UUID(node_uuid)
+    assert chunk.document_id == doc_id
     assert chunk.type == "text"
     assert chunk.content == "Full paragraph text."
     assert (

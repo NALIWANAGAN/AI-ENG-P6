@@ -239,8 +239,10 @@ def test_helper_return_types_match_annotations(pdf_chunker):
     ntc_hint = get_type_hints(PDFChunker._node_to_chunk)["return"]
     assert get_origin(ntc_hint) is tuple
     assert get_args(ntc_hint) == (DocumentChunk, int)
-    chunk, counter = pdf_chunker._node_to_chunk(node, "src.pdf", 0)
+    doc_id = uuid4()
+    chunk, counter = pdf_chunker._node_to_chunk(doc_id, node, "src.pdf", 0)
     assert isinstance(chunk, DocumentChunk)
+    assert chunk.document_id == doc_id
     assert type(counter) is int
 
     assert set(get_args(get_type_hints(PDFChunker.to_uuid)["return"])) == {
@@ -299,6 +301,10 @@ def test_chunk_default_parser_maps_all_fields(sample_doc, monkeypatch):
     chunks = chunker.chunk()
 
     assert len(chunks) == 3
+
+    doc_ids = {c.document_id for c in chunks}
+    assert len(doc_ids) == 1
+    assert isinstance(next(iter(doc_ids)), UUID)
 
     parent_ids = {c.metadata.parent_id for c in chunks}
     assert len(parent_ids) == 1
@@ -419,6 +425,20 @@ def test_schema_rejects_invalid_values():
     with pytest.raises(ValidationError):
         DocumentChunk(
             id="not-a-valid-uuid",
+            document_id=uuid4(),
+            metadata=DocumentMetadata(source="doc.pdf"),
+        )
+
+    with pytest.raises(ValidationError):
+        DocumentChunk(
+            id=uuid4(),
+            document_id="not-a-valid-uuid",
+            metadata=DocumentMetadata(source="doc.pdf"),
+        )
+
+    with pytest.raises(ValidationError):
+        DocumentChunk(
+            id=uuid4(),
             metadata=DocumentMetadata(source="doc.pdf"),
         )
 
@@ -434,11 +454,15 @@ def test_schema_rejects_invalid_values():
 def test_schema_min_empty_and_all_optionals_none():
     chunker = PDFChunker("")
     node = TextNode(id_=str(uuid4()), text="", metadata={})
+    doc_id = uuid4()
 
-    chunk, counter = chunker._node_to_chunk(node=node, source="", asset_counter=0)
+    chunk, counter = chunker._node_to_chunk(
+        document_id=doc_id, node=node, source="", asset_counter=0
+    )
 
     assert counter == 0
     assert isinstance(chunk, DocumentChunk)
+    assert chunk.document_id == doc_id
     assert chunk.type == "text"
     assert chunk.content is None
     assert chunk.embed_text is None
@@ -506,7 +530,9 @@ def test_schema_max_all_fields_populated_for_asset_chunk():
         },
     )
 
+    doc_id = uuid4()
     chunk, counter = chunker._node_to_chunk(
+        document_id=doc_id,
         node=node,
         source="docs/full.pdf",
         asset_counter=999,
@@ -514,6 +540,7 @@ def test_schema_max_all_fields_populated_for_asset_chunk():
 
     assert counter == 1000
     assert chunk.id == UUID(node_uuid)
+    assert chunk.document_id == doc_id
     assert chunk.type == "image"
     assert (
         chunk.embed_text
@@ -540,13 +567,16 @@ def test_asset_metadata_min_empty_bbox_when_prov_missing():
         metadata={"doc_items": [{"label": "table", "prov": []}]},
     )
 
+    doc_id = uuid4()
     chunk, counter = chunker._node_to_chunk(
+        document_id=doc_id,
         node=node,
         source="docs/no_bbox.pdf",
         asset_counter=0,
     )
 
     assert counter == 1
+    assert chunk.document_id == doc_id
     assert chunk.type == "table"
     assert chunk.asset_metadata is not None
     assert chunk.asset_metadata.bbox == []
@@ -711,7 +741,7 @@ def test_headings_with_only_empty_strings_produces_none_path(pdf_chunker):
         text="Body text",
         metadata={"headings": ["", ""]},
     )
-    chunk, _ = pdf_chunker._node_to_chunk(node, "src.pdf", 0)
+    chunk, _ = pdf_chunker._node_to_chunk(uuid4(), node, "src.pdf", 0)
     assert chunk.metadata.path is None
     assert chunk.embed_text == "Body text"
 

@@ -8,10 +8,12 @@ from unittest.mock import AsyncMock
 from uuid import UUID
 
 import httpx
+import openpyxl
 import pymupdf
 import pytest
 from docling.datamodel.base_models import InputFormat
 from openai import APIConnectionError, RateLimitError
+from openpyxl.drawing.image import Image as XLImage
 from PIL import Image, ImageDraw
 
 from chunckings.code_chunker import CodeChunker
@@ -19,6 +21,7 @@ from chunckings.factory_chunker import FactoryChunker
 from chunckings.md_chunker import MDChunker
 from chunckings.pdf_chunker import PDFChunker
 from chunckings.schema import DocumentChunk, PDFTriage
+from chunckings.tabular_chunker import TabularChunker
 from chunckings.txt_chunker import TXTChunker
 from ingestions.loader import FileLoader
 
@@ -318,6 +321,8 @@ def test_factory_init_wires_chunkers_and_never_enables_local_vlm(factory: Factor
     assert isinstance(factory.md_chunker, MDChunker)
     assert isinstance(factory.txt_chunker, TXTChunker)
     assert isinstance(factory.code_chunker, CodeChunker)
+    assert isinstance(factory.tabular_chunker, TabularChunker)
+    assert factory.tabular_chunker.extract_images is True
     assert factory.txt_chunker.semantic_chunker is not None
 
     expected_opts = {
@@ -502,6 +507,8 @@ def test_factory_chunks_image_only_pdf_without_real_llm_or_local_vlm(
     assert len(chunks) >= 1
     assert all(c.metadata.source == str(pdf_path) for c in chunks)
     assert all(c.metadata.content_hash == expected_hash for c in chunks)
+    assert len({c.document_id for c in chunks}) == 1
+    assert isinstance(chunks[0].document_id, UUID)
 
     image_chunks = [c for c in chunks if c.type == "image"]
     assert len(image_chunks) >= 1
@@ -642,7 +649,48 @@ def test_factory_chunks_code_files(
     assert all(c.metadata.source == str(code_path) for c in chunks)
     assert all(c.metadata.content_hash == expected_hash for c in chunks)
     assert all(c.asset_metadata is None for c in chunks)
+    assert len({c.document_id for c in chunks}) == 1
     assert_doubly_linked(chunks)
+
+
+def test_factory_chunks_csv_and_excel_with_attached_image(
+    factory: FactoryChunker, tmp_path: Path, monkeypatch, stub_vlm_client
+):
+    monkeypatch.setattr(factory.tabular_chunker, "duckdb_path", tmp_path / "factory.duckdb")
+
+    # 1. CSV route
+    csv_path = tmp_path / "sales.csv"
+    csv_path.write_text("region,revenue\nNorth,1200\nSouth,950\n", encoding="utf-8")
+    csv_chunks = factory.factory_chunker(csv_path)
+
+    assert len(csv_chunks) >= 2
+    assert len({c.document_id for c in csv_chunks}) == 1
+    assert all(c.metadata.content_hash == sha256_file(csv_path) for c in csv_chunks)
+    assert any(c.type == "table" for c in csv_chunks)
+    assert stub_vlm_client.instances == []
+
+    # 2. Excel route with table + attached image (enriches via stubbed VLM, zero API secrets)
+    xlsx_path = tmp_path / "Quarterly Deck.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.title = "Overview"
+    ws.append(["metric", "value"])
+    ws.append(["ARR", 150000])
+    ws["B5"] = "Figure 1: Revenue Trend"
+    ws.add_image(XLImage(io.BytesIO(make_png_bytes(240, 180))), "B6")
+    wb.save(xlsx_path)
+
+    xlsx_chunks = factory.factory_chunker(xlsx_path)
+
+    assert len({c.document_id for c in xlsx_chunks}) == 1
+    assert all(c.metadata.content_hash == sha256_file(xlsx_path) for c in xlsx_chunks)
+    assert any(c.type == "table" for c in xlsx_chunks)
+    image_chunks = [c for c in xlsx_chunks if c.type == "image"]
+    assert len(image_chunks) == 1
+    assert image_chunks[0].content == stub_vlm_client.default_description
+    assert len(stub_vlm_client.instances) == 1
+    stub_vlm_client.instances[0].close.assert_awaited_once()
 
 
 def test_factory_bulk_nested_directory_ingestion(
@@ -671,12 +719,18 @@ def test_factory_bulk_nested_directory_ingestion(
     types = {c.type for c in chunks}
     assert {"text", "code"}.issubset(types)
 
-    # Every file's chunks carry that file's exact SHA-256 content_hash
+    # Every file's chunks carry that file's exact SHA-256 content_hash and a unique per-file document_id
     expected_hashes = {
         str(p): sha256_file(p) for p in (md_file, txt_file, py_file, pdf_file)
     }
+    doc_ids_by_source: dict[str, set[UUID]] = {}
     for chunk in chunks:
         assert chunk.metadata.content_hash == expected_hashes[chunk.metadata.source]
+        assert isinstance(chunk.document_id, UUID)
+        doc_ids_by_source.setdefault(chunk.metadata.source, set()).add(chunk.document_id)
+
+    assert all(len(ids) == 1 for ids in doc_ids_by_source.values())
+    assert len({next(iter(ids)) for ids in doc_ids_by_source.values()}) == 4
 
     assert stub_vlm_client.instances == []
 

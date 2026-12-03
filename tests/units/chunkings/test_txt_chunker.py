@@ -129,13 +129,16 @@ def test_chunk_return_type_matches_annotation(sample_txt_file):
     assert isinstance(result, list)
     assert len(result) > 0
     assert all(isinstance(item, DocumentChunk) for item in result)
+    assert all(isinstance(item.document_id, UUID) for item in result)
+    assert len({item.document_id for item in result}) == 1
 
 
 def test_helper_return_types_match_annotations(txt_chunker):
     node = TextNode(id_=str(uuid4()), text="Sample sentence.")
+    doc_id = uuid4()
 
     assert get_type_hints(TXTChunker._node_to_chunk)["return"] is DocumentChunk
-    assert isinstance(txt_chunker._node_to_chunk(node, "notes.txt"), DocumentChunk)
+    assert isinstance(txt_chunker._node_to_chunk(doc_id, node, "notes.txt"), DocumentChunk)
 
     assert get_type_hints(TXTChunker._pipeline)["return"] is IngestionPipeline
     assert isinstance(txt_chunker._pipeline(), IngestionPipeline)
@@ -295,10 +298,12 @@ def test_chunk_raises_value_error_when_overlap_exceeds_chunk_size(
 
 def test_schema_min_empty_node_and_all_optionals_none(txt_chunker):
     node = TextNode(id_=str(uuid4()), text="", metadata={})
+    doc_id = uuid4()
 
-    chunk = txt_chunker._node_to_chunk(node=node, source="")
+    chunk = txt_chunker._node_to_chunk(document_id=doc_id, node=node, source="")
 
     assert isinstance(chunk, DocumentChunk)
+    assert chunk.document_id == doc_id
     assert chunk.type == "text"
     assert chunk.content is None
     assert chunk.embed_text is None
@@ -344,9 +349,11 @@ def test_schema_max_all_fields_populated(txt_chunker):
         },
     )
 
-    chunk = txt_chunker._node_to_chunk(node=node, source="docs/full.txt")
+    doc_id = uuid4()
+    chunk = txt_chunker._node_to_chunk(document_id=doc_id, node=node, source="docs/full.txt")
 
     assert chunk.id == UUID(node_uuid)
+    assert chunk.document_id == doc_id
     assert chunk.type == "text"
     assert chunk.content == "Full paragraph text."
     assert chunk.embed_text == "Full paragraph text."

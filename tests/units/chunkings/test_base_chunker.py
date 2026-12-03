@@ -23,6 +23,7 @@ class ConcreteChunker(BaseChunker):
         return [
             DocumentChunk(
                 id=uuid4(),
+                document_id=uuid4(),
                 type="text",
                 content="sample",
                 embed_text="sample",

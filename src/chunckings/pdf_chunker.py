@@ -1,6 +1,6 @@
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import tiktoken
 from docling_core.transforms.chunker.hybrid_chunker import HybridChunker
@@ -85,9 +85,10 @@ class PDFChunker(BaseChunker):
         doc_source = resolved_source[:500]
         chunks: list[DocumentChunk] = []
         asset_counter = 0
-
+        document_id = uuid4()
         for node in nodes:
             chunk, asset_counter = self._node_to_chunk(
+                document_id=document_id,
                 node=node,
                 source=doc_source,
                 asset_counter=asset_counter,
@@ -97,6 +98,7 @@ class PDFChunker(BaseChunker):
 
         if self.generate_picture_images:
             image_tasks, asset_counter = self._extract_image_tasks(
+                document_id=document_id,
                 docs=docs,
                 source=doc_source,
                 asset_counter=asset_counter,
@@ -113,6 +115,7 @@ class PDFChunker(BaseChunker):
 
     def _node_to_chunk(
         self,
+        document_id: UUID,
         node: BaseNode,
         source: str,
         asset_counter: int,
@@ -175,6 +178,7 @@ class PDFChunker(BaseChunker):
         assert chunk_id is not None
 
         chunk = DocumentChunk(
+            document_id=document_id,
             id=chunk_id,
             type=chunk_type,
             embed_text=embed_text,
@@ -187,6 +191,7 @@ class PDFChunker(BaseChunker):
 
     def _extract_image_tasks(
         self,
+        document_id: UUID,
         docs: list[LIDocument],
         source: str,
         asset_counter: int,
@@ -226,6 +231,7 @@ class PDFChunker(BaseChunker):
                 caption = pic.caption_text(dl_doc).strip() or None
                 asset_counter += 1
                 img_chunk = DocumentChunk(
+                    document_id=document_id,
                     id=uuid4(),
                     type="image",
                     embed_text=caption,

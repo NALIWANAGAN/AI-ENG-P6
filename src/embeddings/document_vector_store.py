@@ -37,6 +37,7 @@ class DocumentVectorStore:
         metadata = document.chunk.metadata.model_dump(mode="json")
         metadata["chunk_type"] = chunk.type
         metadata["embed_text"] = chunk.embed_text
+        metadata["document_id"] = chunk.document_id # to trace document origin
         if chunk.asset_metadata is not None:
             metadata["asset_metadata"] = chunk.asset_metadata.model_dump(mode="json")
         
