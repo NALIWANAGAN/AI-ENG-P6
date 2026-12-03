@@ -10,7 +10,6 @@ _CONTENT_TYPE_SUFFIX = {
     "application/pdf": ".pdf",
     "text/markdown": ".md",
     "text/plain": ".txt",
-    # TODO: .json, .csv, .xlsx, .py, .js, .ts, .cs 
 }
 
 
