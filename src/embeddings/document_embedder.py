@@ -79,7 +79,7 @@ class DocumentEmbedder:
                         return []
                     
                 return [
-                    EmbeddedChunk(chunks=chunk, vectors=vector)
+                    EmbeddedChunk(chunk=chunk, vectors=vector)
                     for (chunk, _), vector in zip(batch, vectors)
                 ]
             except Exception as exc:
