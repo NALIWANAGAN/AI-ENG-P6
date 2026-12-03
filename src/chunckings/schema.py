@@ -29,6 +29,7 @@ class DocumentChunk(BaseModel):
     content: str | None  = Field(default=None, description="Chunk content: text or table: <table>...</table>")
     metadata: DocumentMetadata
     asset_metadata: AssetMetadata | None = Field(default=None, description="Use only for image & scanned table assets.")
+    # additional fields (improvements): version, ingested_at
     
     
 class PDFTriage(str, Enum):

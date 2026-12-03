@@ -29,6 +29,14 @@ class Settings(BaseSettings):
     # QDrant db
     QDRANT_API_KEY: SecretStr | None = None
     QDRANT_CLUSTER_ENDPOINT: str | None = None
+    
+    # STORAGE - compatible to local s3 (via MinIo) and Supabase cloud or self hosted
+    S3_SERVICE_PROTOCOL: str = "s3"
+    S3_ENDPOINT_URL: str = "http://127.0.0" 
+    S3_ACCESS_KEY: SecretStr | None = None
+    S3_SECRET_KEY: SecretStr | None = None
+    S3_BUCKET_NAME: str = "project-storage"
+    S3_REGION: str = "local"
 
 
 settings = Settings()
