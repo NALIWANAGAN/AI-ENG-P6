@@ -17,24 +17,24 @@ class Settings(BaseSettings):
     RUNNING_LOCALLY: bool = False
     
     LLM_PROVIDER_URL: str = "https://openrouter.ai/api/v1"
-    LLM_API_KEY: SecretStr | None = None
+    LLM_API_KEY: SecretStr | None = SecretStr("provide_a_value")
     VLM_MODEL_NAME: str = "nvidia/nemotron-3.5-super-vl:free"
     
     EMBEDDING_MODEL_PROVIDER_URL: str = "https://openrouter.ai/api/v1"
-    EMBEDDING_MODEL_API_KEY: SecretStr | None = None
+    EMBEDDING_MODEL_API_KEY: SecretStr | None = SecretStr("provide_a_value")
     EMBEDDING_MODEL_NAME: str = "qwen/qwen3-embedding-8b:free"
     
     DUCKDB_NAME: str = "tabular_store.duckdb"
     
     # QDrant db
-    QDRANT_API_KEY: SecretStr | None = None
-    QDRANT_CLUSTER_ENDPOINT: str | None = None
+    QDRANT_API_KEY: SecretStr | None = SecretStr("provide_a_value")
+    QDRANT_CLUSTER_ENDPOINT: str | None = SecretStr("provide_a_value")
     
     # STORAGE - compatible to local s3 (via MinIo) and Supabase cloud or self hosted
     S3_SERVICE_PROTOCOL: str = "s3"
     S3_ENDPOINT_URL: str = "http://127.0.0" 
-    S3_ACCESS_KEY: SecretStr | None = None
-    S3_SECRET_KEY: SecretStr | None = None
+    S3_ACCESS_KEY: SecretStr | None = SecretStr("provide_a_value")
+    S3_SECRET_KEY: SecretStr | None = SecretStr("provide_a_value")
     S3_BUCKET_NAME: str = "project-storage"
     S3_REGION: str = "local"
 
