@@ -23,7 +23,7 @@ from chunckings.pdf_chunker import PDFChunker
 from chunckings.schema import DocumentChunk, PDFTriage
 from chunckings.tabular_chunker import TabularChunker
 from chunckings.txt_chunker import TXTChunker
-from ingestions.loader import FileLoader
+from ingestions.loader import FileLoader, LoadedFile
 
 BUCKET_SAFE_ASSET_ID_RE = re.compile(r"^[a-z0-9-]+_[a-f0-9]{12}_\d{3}$")
 
@@ -283,6 +283,20 @@ def make_fake_httpx_stream(
     return FakeHttpxStream(body=body, status_code=status_code, headers=headers)
 
 
+def load_and_chunk(
+    factory: FactoryChunker,
+    target: Path | str,
+    loader: FileLoader | None = None,
+) -> list[DocumentChunk]:
+    """Run FileLoader -> FactoryChunker in the caller loop pattern."""
+    file_loader = loader if loader is not None else FileLoader()
+    chunks: list[DocumentChunk] = []
+    with file_loader.load(target) as loaded_files:
+        for loaded in loaded_files:
+            chunks.extend(factory.factory_chunker(loaded))
+    return chunks
+
+
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
@@ -314,7 +328,7 @@ def factory() -> FactoryChunker:
 
 
 def test_factory_init_wires_chunkers_and_never_enables_local_vlm(factory: FactoryChunker):
-    assert isinstance(factory.loader, FileLoader)
+    assert not hasattr(factory, "loader")
     assert isinstance(factory.docling_image_table, PDFChunker)
     assert isinstance(factory.docling_image_only, PDFChunker)
     assert isinstance(factory.docling_table_only, PDFChunker)
@@ -449,13 +463,32 @@ def test_pdf_triage_sad_paths_missing_and_corrupt_pdf(
 # ---------------------------------------------------------------------------
 
 
+def test_factory_accepts_loaded_file_directly_without_file_loader(
+    factory: FactoryChunker, tmp_path: Path
+):
+    md_path = tmp_path / "direct.md"
+    md_path.write_text("# Direct\n\nPassed via LoadedFile directly.", encoding="utf-8")
+    loaded = LoadedFile(
+        local_path=md_path,
+        source="https://storage.example.com/direct.md",
+        content_hash="custom-precomputed-sha256",
+        is_temp=False,
+    )
+
+    chunks = factory.factory_chunker(loaded)
+
+    assert len(chunks) >= 1
+    assert all(c.metadata.source == "https://storage.example.com/direct.md" for c in chunks)
+    assert all(c.metadata.content_hash == "custom-precomputed-sha256" for c in chunks)
+
+
 def test_factory_chunks_simple_text_pdf_via_fast_md_route(
     factory: FactoryChunker, tmp_path: Path, stub_vlm_client
 ):
     pdf_path = make_text_only_pdf(tmp_path / "simple_guide.pdf")
     expected_hash = sha256_file(pdf_path)
 
-    chunks = factory.factory_chunker(pdf_path)
+    chunks = load_and_chunk(factory, pdf_path)
 
     assert len(chunks) >= 1
     assert all(isinstance(c, DocumentChunk) for c in chunks)
@@ -475,7 +508,7 @@ def test_factory_chunks_table_only_pdf_without_vlm_call(
     pdf_path = make_table_only_pdf(tmp_path / "Quarterly Benchmark Report.pdf")
     expected_hash = sha256_file(pdf_path)
 
-    chunks = factory.factory_chunker(pdf_path)
+    chunks = load_and_chunk(factory, pdf_path)
 
     assert len(chunks) >= 1
     assert all(isinstance(c, DocumentChunk) for c in chunks)
@@ -502,7 +535,7 @@ def test_factory_chunks_image_only_pdf_without_real_llm_or_local_vlm(
     pdf_path = make_image_only_pdf(tmp_path / "Test Diagram & Chart.pdf")
     expected_hash = sha256_file(pdf_path)
 
-    chunks = factory.factory_chunker(pdf_path)
+    chunks = load_and_chunk(factory, pdf_path)
 
     assert len(chunks) >= 1
     assert all(c.metadata.source == str(pdf_path) for c in chunks)
@@ -544,7 +577,7 @@ def test_factory_chunks_image_and_table_pdf_produces_both_assets(
     pdf_path = make_image_and_table_pdf(tmp_path / "Combined Table & Image.pdf")
     expected_hash = sha256_file(pdf_path)
 
-    chunks = factory.factory_chunker(pdf_path)
+    chunks = load_and_chunk(factory, pdf_path)
 
     table_chunks = [c for c in chunks if c.type == "table"]
     image_chunks = [c for c in chunks if c.type == "image"]
@@ -581,7 +614,7 @@ def test_factory_chunks_markdown_files(
     )
     expected_hash = sha256_file(md_path)
 
-    chunks = factory.factory_chunker(md_path)
+    chunks = load_and_chunk(factory, md_path)
 
     assert len(chunks) >= 2
     assert all(c.type == "text" for c in chunks)
@@ -606,7 +639,7 @@ def test_factory_chunks_plain_txt_with_semantic_splitter(
     )
     expected_hash = sha256_file(txt_path)
 
-    chunks = factory.factory_chunker(txt_path)
+    chunks = load_and_chunk(factory, txt_path)
 
     assert len(chunks) >= 1
     assert all(c.type == "text" for c in chunks)
@@ -640,7 +673,7 @@ def test_factory_chunks_code_files(
     code_path.write_text(source_code, encoding="utf-8")
     expected_hash = sha256_file(code_path)
 
-    chunks = factory.factory_chunker(code_path)
+    chunks = load_and_chunk(factory, code_path)
 
     assert len(chunks) >= 1
     assert all(c.type == "code" for c in chunks)
@@ -661,7 +694,7 @@ def test_factory_chunks_csv_and_excel_with_attached_image(
     # 1. CSV route
     csv_path = tmp_path / "sales.csv"
     csv_path.write_text("region,revenue\nNorth,1200\nSouth,950\n", encoding="utf-8")
-    csv_chunks = factory.factory_chunker(csv_path)
+    csv_chunks = load_and_chunk(factory, csv_path)
 
     assert len(csv_chunks) >= 2
     assert len({c.document_id for c in csv_chunks}) == 1
@@ -681,7 +714,7 @@ def test_factory_chunks_csv_and_excel_with_attached_image(
     ws.add_image(XLImage(io.BytesIO(make_png_bytes(240, 180))), "B6")
     wb.save(xlsx_path)
 
-    xlsx_chunks = factory.factory_chunker(xlsx_path)
+    xlsx_chunks = load_and_chunk(factory, xlsx_path)
 
     assert len({c.document_id for c in xlsx_chunks}) == 1
     assert all(c.metadata.content_hash == sha256_file(xlsx_path) for c in xlsx_chunks)
@@ -711,7 +744,7 @@ def test_factory_bulk_nested_directory_ingestion(
 
     pdf_file = make_text_only_pdf(sub_dir / "04_simple.pdf")
 
-    chunks = factory.factory_chunker(docs_dir)
+    chunks = load_and_chunk(factory, docs_dir)
 
     sources = {c.metadata.source for c in chunks}
     assert sources == {str(md_file), str(txt_file), str(py_file), str(pdf_file)}
@@ -739,7 +772,7 @@ def test_factory_url_ingestion_preserves_source_and_cleans_up_temp_file(
     factory: FactoryChunker, tmp_path: Path, monkeypatch
 ):
     temp_download_dir = tmp_path / "url_tmp"
-    monkeypatch.setattr(factory.loader, "temp_dir", temp_download_dir)
+    loader = FileLoader(temp_dir=temp_download_dir)
 
     md_bytes = b"# Remote Guide\n\nFetched over HTTPS with presigned query parameters.\n"
     expected_hash = hashlib.sha256(md_bytes).hexdigest()
@@ -750,7 +783,7 @@ def test_factory_url_ingestion_preserves_source_and_cleans_up_temp_file(
         make_fake_httpx_stream(md_bytes, headers={"content-type": "text/markdown"}),
     )
 
-    chunks = factory.factory_chunker(url)
+    chunks = load_and_chunk(factory, url, loader=loader)
 
     assert len(chunks) >= 1
     assert all(c.type == "text" for c in chunks)
@@ -764,7 +797,7 @@ def test_factory_extensionless_url_resolved_from_content_type_header(
     factory: FactoryChunker, tmp_path: Path, monkeypatch
 ):
     temp_download_dir = tmp_path / "mime_tmp"
-    monkeypatch.setattr(factory.loader, "temp_dir", temp_download_dir)
+    loader = FileLoader(temp_dir=temp_download_dir)
 
     pdf_path = make_text_only_pdf(tmp_path / "origin.pdf")
     pdf_bytes = pdf_path.read_bytes()
@@ -778,7 +811,7 @@ def test_factory_extensionless_url_resolved_from_content_type_header(
         ),
     )
 
-    chunks = factory.factory_chunker(url)
+    chunks = load_and_chunk(factory, url, loader=loader)
 
     assert len(chunks) >= 1
     assert all(c.metadata.source == url for c in chunks)
@@ -798,7 +831,7 @@ def test_small_non_meaningful_image_in_pdf_skips_vlm_call(
     pdf_path = make_image_only_pdf(tmp_path / "tiny_icon.pdf", width=24, height=24)
 
     assert factory.pdf_triage(pdf_path) == PDFTriage.DOCLING_IMAGE_ONLY
-    chunks = factory.factory_chunker(pdf_path)
+    chunks = load_and_chunk(factory, pdf_path)
 
     assert all(c.type != "image" for c in chunks)
     assert len(chunks) >= 1
@@ -817,9 +850,9 @@ def test_identical_content_under_different_names_shares_content_hash(
     file_b.write_text(content, encoding="utf-8")
     file_c.write_text(content + " Extra edit.", encoding="utf-8")
 
-    chunks_a = factory.factory_chunker(file_a)
-    chunks_b = factory.factory_chunker(file_b)
-    chunks_c = factory.factory_chunker(file_c)
+    chunks_a = load_and_chunk(factory, file_a)
+    chunks_b = load_and_chunk(factory, file_b)
+    chunks_c = load_and_chunk(factory, file_c)
 
     assert chunks_a[0].metadata.content_hash == chunks_b[0].metadata.content_hash
     assert chunks_a[0].metadata.content_hash != chunks_c[0].metadata.content_hash
@@ -830,7 +863,7 @@ def test_empty_directory_and_empty_supported_files_return_empty_list(
 ):
     empty_dir = tmp_path / "empty_folder"
     empty_dir.mkdir()
-    assert factory.factory_chunker(empty_dir) == []
+    assert load_and_chunk(factory, empty_dir) == []
 
     for name, body in [
         ("empty.txt", ""),
@@ -841,14 +874,14 @@ def test_empty_directory_and_empty_supported_files_return_empty_list(
     ]:
         p = tmp_path / name
         p.write_text(body, encoding="utf-8")
-        assert factory.factory_chunker(p) == []
+        assert load_and_chunk(factory, p) == []
 
 
 def test_long_url_over_500_chars_is_truncated_safely(
     factory: FactoryChunker, tmp_path: Path, monkeypatch
 ):
     temp_download_dir = tmp_path / "long_url_tmp"
-    monkeypatch.setattr(factory.loader, "temp_dir", temp_download_dir)
+    loader = FileLoader(temp_dir=temp_download_dir)
 
     md_bytes = b"# Long URL Test\n\nMetadata source must truncate cleanly at 500 chars.\n"
     long_url = "https://example.com/files/doc.md?token=" + ("x" * 600)
@@ -859,7 +892,7 @@ def test_long_url_over_500_chars_is_truncated_safely(
         make_fake_httpx_stream(md_bytes, headers={"content-type": "text/markdown"}),
     )
 
-    chunks = factory.factory_chunker(long_url)
+    chunks = load_and_chunk(factory, long_url, loader=loader)
 
     assert len(chunks) >= 1
     assert all(len(c.metadata.source) == 500 for c in chunks)
@@ -873,7 +906,7 @@ def test_vlm_empty_description_response_handled_gracefully(
     stub_vlm_client.default_description = "   \n  "
     pdf_path = make_image_only_pdf(tmp_path / "empty_vlm_reply.pdf")
 
-    chunks = factory.factory_chunker(pdf_path)
+    chunks = load_and_chunk(factory, pdf_path)
 
     image_chunks = [c for c in chunks if c.type == "image"]
     assert len(image_chunks) >= 1
@@ -892,11 +925,11 @@ def test_factory_reuse_has_no_state_leakage_across_calls_and_errors(
     bad_file.write_text("unsupported content", encoding="utf-8")
     table_pdf = make_table_only_pdf(tmp_path / "repeat_table.pdf")
 
-    first = factory.factory_chunker(md_file)
+    first = load_and_chunk(factory, md_file)
     with pytest.raises(ValueError, match="Unsupported file type"):
-        factory.factory_chunker(bad_file)
-    run_1 = factory.factory_chunker(table_pdf)
-    run_2 = factory.factory_chunker(table_pdf)
+        load_and_chunk(factory, bad_file)
+    run_1 = load_and_chunk(factory, table_pdf)
+    run_2 = load_and_chunk(factory, table_pdf)
 
     assert all(c.metadata.source == str(md_file) for c in first)
     assert all(c.metadata.source == str(table_pdf) for c in run_1)
@@ -916,7 +949,7 @@ def test_factory_raises_file_not_found_for_missing_path(
     factory: FactoryChunker, tmp_path: Path
 ):
     with pytest.raises(FileNotFoundError, match="Path not found"):
-        factory.factory_chunker(tmp_path / "missing_file.md")
+        load_and_chunk(factory, tmp_path / "missing_file.md")
 
 
 @pytest.mark.parametrize("filename", ["slides.pptx", "book.epub", "doc.docx", "README"])
@@ -926,7 +959,7 @@ def test_factory_raises_value_error_for_unsupported_file_types(
     p = tmp_path / filename
     p.write_text("some content", encoding="utf-8")
     with pytest.raises(ValueError, match="Unsupported file type"):
-        factory.factory_chunker(p)
+        load_and_chunk(factory, p)
 
 
 def test_factory_directory_fails_fast_when_containing_unsupported_file(
@@ -938,7 +971,7 @@ def test_factory_directory_fails_fast_when_containing_unsupported_file(
     (mixed_dir / "bad.bin").write_bytes(b"\x00\x01\x02\x03")
 
     with pytest.raises(ValueError, match="Unsupported file type 'bin'"):
-        factory.factory_chunker(mixed_dir)
+        load_and_chunk(factory, mixed_dir)
 
 
 def test_factory_raises_on_corrupt_pdf(factory: FactoryChunker, tmp_path: Path):
@@ -946,7 +979,7 @@ def test_factory_raises_on_corrupt_pdf(factory: FactoryChunker, tmp_path: Path):
     corrupt_pdf.write_bytes(b"not a valid pdf payload")
 
     with pytest.raises(Exception):
-        factory.factory_chunker(corrupt_pdf)
+        load_and_chunk(factory, corrupt_pdf)
 
 
 @pytest.mark.parametrize("status_code", [404, 500])
@@ -955,14 +988,14 @@ def test_factory_url_http_error_propagates_and_leaves_no_temp_files(
 ):
     temp_download_dir = tmp_path / f"err_{status_code}"
     temp_download_dir.mkdir()
-    monkeypatch.setattr(factory.loader, "temp_dir", temp_download_dir)
+    loader = FileLoader(temp_dir=temp_download_dir)
     monkeypatch.setattr(
         "ingestions.loader.httpx.stream",
         make_fake_httpx_stream(b"error", status_code=status_code),
     )
 
     with pytest.raises(httpx.HTTPStatusError):
-        factory.factory_chunker("https://example.com/missing.pdf")
+        load_and_chunk(factory, "https://example.com/missing.pdf", loader=loader)
 
     assert list(temp_download_dir.iterdir()) == []
 
@@ -971,14 +1004,14 @@ def test_factory_url_unsupported_type_still_cleans_up_temp_file(
     factory: FactoryChunker, tmp_path: Path, monkeypatch
 ):
     temp_download_dir = tmp_path / "unsupported_url_tmp"
-    monkeypatch.setattr(factory.loader, "temp_dir", temp_download_dir)
+    loader = FileLoader(temp_dir=temp_download_dir)
     monkeypatch.setattr(
         "ingestions.loader.httpx.stream",
         make_fake_httpx_stream(b"PK\x03\x04fakezip", headers={"content-type": "application/zip"}),
     )
 
     with pytest.raises(ValueError, match="Unsupported file type 'zip'"):
-        factory.factory_chunker("https://example.com/archive.zip")
+        load_and_chunk(factory, "https://example.com/archive.zip", loader=loader)
 
     assert list(temp_download_dir.iterdir()) == []
 
@@ -1003,7 +1036,7 @@ def test_factory_propagates_vlm_errors_and_closes_client(
     pdf_path = make_image_only_pdf(tmp_path / "vlm_failure.pdf")
 
     with pytest.raises(type(stub_vlm_client.next_side_effect)):
-        factory.factory_chunker(pdf_path)
+        load_and_chunk(factory, pdf_path)
 
     assert len(stub_vlm_client.instances) == 1
     stub_vlm_client.instances[0].close.assert_awaited_once()
