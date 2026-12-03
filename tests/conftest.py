@@ -72,6 +72,7 @@ def mock_qdrant_client(monkeypatch):
     mock_client.create_collection = AsyncMock(return_value=True)
     mock_client.create_payload_index = AsyncMock(return_value=mock_status)
     mock_client.upsert = AsyncMock(return_value=mock_status)
+    mock_client.scroll = AsyncMock(return_value=([], None))
     mock_client.query_points = AsyncMock(return_value=mock_points)
     mock_client.delete = AsyncMock(return_value=mock_status)
     mock_client.close = AsyncMock(return_value=None)
