@@ -5,6 +5,7 @@ import httpx
 import pytest
 from llama_index.core.schema import NodeRelationship, TextNode
 from llama_index.vector_stores.qdrant import QdrantVectorStore
+from qdrant_client.http.models import PayloadSchemaType
 from tenacity import wait_none
 
 from chunckings.schema import AssetMetadata, DocumentChunk, DocumentMetadata
@@ -81,6 +82,12 @@ def test_init_defaults_and_custom_configuration(mock_qdrant_client: MagicMock) -
     assert default_store.vector_store.dense_vector_name == "dense"
     assert default_store.vector_store.text_key == "content"
     assert default_store.vector_store._aclient is mock_qdrant_client
+    assert default_store.payload_indexes == [
+        {"field_name": "document_id", "field_schema": PayloadSchemaType.UUID},
+        {"field_name": "chunk_type", "field_schema": PayloadSchemaType.KEYWORD},
+        {"field_name": "content_hash", "field_schema": PayloadSchemaType.KEYWORD},
+    ]
+    assert default_store.vector_store._payload_indexes == default_store.payload_indexes
 
     custom_store = DocumentVectorStore(
         vector_name="text_dense",
@@ -112,6 +119,7 @@ def test_to_node_minimal_text_chunk(vector_store_wrapper: DocumentVectorStore) -
     assert node.metadata["path"] == "Results > Table 1"
     assert node.metadata["content_hash"] == "abcdef123456"
     assert node.metadata["chunk_type"] == "text"
+    assert node.metadata["document_id"] == str(emb.chunk.document_id)
     assert node.metadata["embed_text"] == "Header\nBody content"
     assert "asset_metadata" not in node.metadata
     assert node.relationships == {}
@@ -259,3 +267,33 @@ class TestDocumentVectorStoreUpsert:
             await vector_store_wrapper.upsert([emb])
 
         assert vector_store_wrapper.vector_store.async_add.await_count == 1
+
+    async def test_happy_ensure_payload_indexes_creates_all_indexes_when_collection_exists(
+        self, vector_store_wrapper: DocumentVectorStore, mock_qdrant_client: MagicMock
+    ) -> None:
+        mock_qdrant_client.collection_exists.return_value = True
+
+        await vector_store_wrapper.ensure_payload_indexes()
+
+        mock_qdrant_client.collection_exists.assert_awaited_once_with(
+            vector_store_wrapper.collection_name
+        )
+        assert mock_qdrant_client.create_payload_index.await_count == 3
+        called_fields = [
+            (call.kwargs["field_name"], call.kwargs["field_schema"])
+            for call in mock_qdrant_client.create_payload_index.call_args_list
+        ]
+        assert called_fields == [
+            ("document_id", PayloadSchemaType.UUID),
+            ("chunk_type", PayloadSchemaType.KEYWORD),
+            ("content_hash", PayloadSchemaType.KEYWORD),
+        ]
+
+    async def test_edge_ensure_payload_indexes_skips_when_collection_missing(
+        self, vector_store_wrapper: DocumentVectorStore, mock_qdrant_client: MagicMock
+    ) -> None:
+        mock_qdrant_client.collection_exists.return_value = False
+
+        await vector_store_wrapper.ensure_payload_indexes()
+
+        mock_qdrant_client.create_payload_index.assert_not_awaited()

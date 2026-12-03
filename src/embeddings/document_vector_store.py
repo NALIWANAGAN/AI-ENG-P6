@@ -1,6 +1,7 @@
 from core.settings import settings
 from llama_index.core.schema import TextNode, NodeRelationship, RelatedNodeInfo
 from llama_index.vector_stores.qdrant import QdrantVectorStore
+from qdrant_client.http.models import PayloadSchemaType
 from embeddings.schema import EmbeddedChunk
 import httpx
 from tenacity import (
@@ -23,11 +24,17 @@ class DocumentVectorStore:
         text_key: str = "content",
     ):
         self.collection_name = collection_name
+        self.payload_indexes = [
+            {"field_name": "document_id", "field_schema": PayloadSchemaType.UUID},
+            {"field_name": "chunk_type", "field_schema": PayloadSchemaType.KEYWORD},
+            {"field_name": "content_hash", "field_schema": PayloadSchemaType.KEYWORD},
+        ]
         self.vector_store = QdrantVectorStore(
             aclient=qdrant_client(),
             collection_name=collection_name,
             dense_vector_name=vector_name,
             text_key=text_key,
+            payload_indexes=self.payload_indexes,
         )
         
         
@@ -37,7 +44,7 @@ class DocumentVectorStore:
         metadata = document.chunk.metadata.model_dump(mode="json")
         metadata["chunk_type"] = chunk.type
         metadata["embed_text"] = chunk.embed_text
-        metadata["document_id"] = chunk.document_id # to trace document origin
+        metadata["document_id"] = str(chunk.document_id) # to trace document origin
         if chunk.asset_metadata is not None:
             metadata["asset_metadata"] = chunk.asset_metadata.model_dump(mode="json")
         
@@ -82,3 +89,15 @@ class DocumentVectorStore:
         except Exception as exc:
             logger.error("Upsert of embedded documents failed. Check: %s",type(exc).__name__,)
             raise
+
+    async def ensure_payload_indexes(self) -> None:
+        """Idempotently ensure payload indexes exist on pre-existing collections."""
+        client = qdrant_client()
+        if not await client.collection_exists(self.collection_name):
+            return
+        for idx in self.payload_indexes:
+            await client.create_payload_index(
+                collection_name=self.collection_name,
+                field_name=idx["field_name"],
+                field_schema=idx["field_schema"],
+            )
