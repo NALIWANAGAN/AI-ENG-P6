@@ -10,16 +10,16 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-class DocumentVectorStore:
+class DocumentEmbedder:
     """Embed the DocumentChunk.content into vector float."""
     def __init__(
         self, 
-        embedder_model: str = settings.EMBEDDING_MODEL_NAME,
+        model_name: str = settings.EMBEDDING_MODEL_NAME,
         dimensions: int = 4096,
         max_concurrency: int = 5,
         batch_size: int = 32,
     ):
-        self.embedder_model = embedder_model
+        self.model_name = model_name
         self.dimensions = dimensions
         self.max_concurrency = max_concurrency
         self.batch_size = batch_size
@@ -38,9 +38,9 @@ class DocumentVectorStore:
         """Idempotency embedding."""
         embeddings = await embedder_model.embeddings.create(
             input=texts,
-            encoding_format=float,
+            encoding_format="float",
             dimensions=self.dimensions,
-            model=self.embedder_model
+            model=self.model_name
         )
         
         # sort by index to guaranteed order matches input texts
@@ -75,7 +75,7 @@ class DocumentVectorStore:
                     vectors = await self._embed(text)
                     
                     if vectors is None:
-                        logger.info(f"[INFO] No embedding found: {len(vectors)}")
+                        logger.info(f"[INFO] No embedding found: {len(batch)}")
                         return []
                     
                 return [
