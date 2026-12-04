@@ -12,6 +12,9 @@ from clients.qdrant_client import close_qdrant_connection, init_qdrant_client
 from clients.s3_client import close_s3_connection, init_s3_client
 from rag.embeddings.document_vector_store import DocumentVectorStore
 
+# import models
+from rag.models.ingestion import Document, ChunkAsset, TabularTable 
+
 logger = logging.getLogger(__name__)
 
 

@@ -22,6 +22,7 @@ dependencies = [
     "openai>=3.60.0",
     "openpyxl>=3.1.5",
     "pandas>=3.1.1",
+    "psycopg[binary]>=3.3.9",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
     "pymupdf>=2.2",
@@ -30,6 +31,7 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.1.9",
     "tabulate>=0.10.0",
     "tree-sitter-language-pack>=1.28.0",
+    "uuid6>=2025.0.1",
     "uvicorn>=0.55.0",
 ]
 
