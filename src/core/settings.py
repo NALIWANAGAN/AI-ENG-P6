@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     
     # QDrant db
     QDRANT_API_KEY: SecretStr | None = SecretStr("provide_a_value")
-    QDRANT_CLUSTER_ENDPOINT: str | None = SecretStr("provide_a_value")
+    QDRANT_CLUSTER_ENDPOINT: str | None = None
     
     # STORAGE - compatible to local s3 (via MinIo) and Supabase cloud or self hosted
     S3_SERVICE_PROTOCOL: str = "s3"
