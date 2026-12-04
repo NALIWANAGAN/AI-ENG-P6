@@ -13,7 +13,10 @@ from clients.s3_client import close_s3_connection, init_s3_client
 from rag.embeddings.document_vector_store import DocumentVectorStore
 
 # import models
-from rag.models.ingestion import Document, ChunkAsset, TabularTable 
+from rag.ingestion_pipeline import *
+
+# import routers
+from rag.ingestion_pipeline.router import router as ingestion_router 
 
 logger = logging.getLogger(__name__)
 
@@ -77,3 +80,7 @@ app = FastAPI(
     openapi_url=openapi_url,
     lifespan=lifespan,
 )
+
+
+# mount module routers
+app.include_router(ingestion_router)
