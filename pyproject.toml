@@ -47,5 +47,6 @@ addopts = ["--import-mode=importlib"]
 packages = [
     "src/core", 
     "src/rag", 
-    "src/clients"
+    "src/clients",
+    "src/database"
 ]
