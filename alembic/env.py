@@ -23,14 +23,25 @@ config = context.config
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.
-if config.config_file_name:
-    fileConfig(config.config_file_name)
+if config.config_file_name and config.attributes.get("configure_logger", True):
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
-# Format connection URL for Alembic CLI (prefer psycopg sync driver)
-if settings.ENVIRONMENT == "test" and settings.TEST_DATABASE_URL:
-    db_url = settings.TEST_DATABASE_URL
+# Format connection URL for Alembic CLI (prefer psycopg sync driver).
+# Priority: programmatic attribute override -> env/settings TEST_DATABASE_URL (when test) -> DATABASE_URL.
+env_name = os.getenv("ENVIRONMENT") or settings.ENVIRONMENT
+test_url = os.getenv("TEST_DATABASE_URL") or settings.TEST_DATABASE_URL
+default_url = os.getenv("DATABASE_URL") or settings.DATABASE_URL
+
+override_url = config.attributes.get("sqlalchemy.url")
+if override_url:
+    db_url = override_url
+elif env_name == "test" and test_url:
+    db_url = test_url
 else:
-    db_url = settings.DATABASE_URL or ""
+    db_url = default_url or ""
+
+if "?schema=" in db_url:
+    db_url = db_url.split("?schema=")[0]
 
 if db_url.startswith("postgresql+asyncpg://"):
     db_url = db_url.replace("postgresql+asyncpg://", "postgresql+psycopg://", 1)
@@ -39,7 +50,7 @@ elif db_url.startswith("postgresql://"):
 elif db_url.startswith("postgres://"):
     db_url = db_url.replace("postgres://", "postgresql+psycopg://", 1)
 
-config.set_main_option("sqlalchemy.url", db_url)
+config.set_main_option("sqlalchemy.url", db_url.replace("%", "%%"))
 
 
 # add your model's MetaData object here

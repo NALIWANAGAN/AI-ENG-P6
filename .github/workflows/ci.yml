@@ -16,8 +16,28 @@ concurrency:
 
 jobs:
   test:
-    name: Unit Tests (Python 3.13)
+    name: Unit & Integration Tests (Python 3.13)
     runs-on: ubuntu-latest
+
+    # Ephemeral PostgreSQL container for real DB constraint & Alembic migration tests
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: rag_test
+          POSTGRES_PASSWORD: rag_test_password
+          POSTGRES_DB: rag_test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rag_test -d rag_test_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      ENVIRONMENT: test
+      TEST_DATABASE_URL: postgresql://rag_test:rag_test_password@localhost:5432/rag_test_db
 
     steps:
       - name: Checkout repository
@@ -35,26 +55,28 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked --dev
 
+      - name: Verify Alembic migrations apply cleanly on fresh Postgres
+        run: uv run alembic upgrade head
+
       - name: Run chunking module unit and integration tests
-        env:
-          ENVIRONMENT: test
         run: |
-          uv run pytest -v tests/units/chunkings
-          uv run pytest -v tests/integrations/chunkings
+          uv run pytest -v tests/units/rag/chunkings
+          uv run pytest -v tests/integrations/rag/chunkings
 
-      - name: Run ingestions module unit and integration tests
-        env:
-          ENVIRONMENT: test
-        run: uv run pytest -v tests/units/ingestions
+      - name: Run ingestions and embeddings unit tests
+        run: |
+          uv run pytest -v tests/units/rag/ingestions
+          uv run pytest -v tests/units/rag/embeddings
 
-      - name: Run clients module unit and integration tests
-        env:
-          ENVIRONMENT: test
-        run: uv run pytest -v tests/units/clients
+      - name: Run clients and database unit tests
+        run: |
+          uv run pytest -v tests/units/clients
+          uv run pytest -v tests/units/database
 
-      - name: Run all tests all at ones 
-        env:
-          ENVIRONMENT: test
+      - name: Run PostgreSQL constraint integration tests
+        run: uv run pytest -v tests/integrations/database
+
+      - name: Run full test suite
         run: uv run pytest -v
 
   docker:
