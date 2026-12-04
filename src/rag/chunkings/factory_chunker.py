@@ -17,6 +17,18 @@ from rag.ingestions.loader import LoadedFile
 
 logger = logging.getLogger(__name__)
 
+MD_EXTENSIONS: frozenset[str] = frozenset({"md", "markdown"})
+TXT_EXTENSIONS: frozenset[str] = frozenset({"txt", "text", "log"})
+TABULAR_EXTENSIONS: frozenset[str] = frozenset({"xlsx", "xlsm", "csv", "tsv"})
+CODE_EXTENSIONS: frozenset[str] = frozenset(ext.lstrip(".") for ext in EXT_TO_LANG)
+SUPPORTED_EXTENSIONS: frozenset[str] = (
+    frozenset({"pdf"})
+    | MD_EXTENSIONS
+    | TXT_EXTENSIONS
+    | TABULAR_EXTENSIONS
+    | CODE_EXTENSIONS
+)
+
 
 class FactoryChunker:
     def __init__(self, max_tokens: int = 512, merge_peers: bool = True):
@@ -126,16 +138,16 @@ class FactoryChunker:
                 # simple PDF (no image/table): convert PDF -> MD via MDChunker
                 logger.info("Routing '%s' -> md_chunker (fast PDF -> MD)", loaded.source)
                 selected = self.md_chunker
-        elif file_type in ("md", "markdown"):
+        elif file_type in MD_EXTENSIONS:
             logger.info("Routing '%s' -> md_chunker", loaded.source)
             selected = self.md_chunker
-        elif file_type == "txt":
+        elif file_type in TXT_EXTENSIONS:
             logger.info("Routing '%s' -> txt_chunker", loaded.source)
             selected = self.txt_chunker
-        elif "." + file_type in EXT_TO_LANG.keys():
+        elif file_type in CODE_EXTENSIONS:
             logger.info("Routing '%s' -> code_chunker", loaded.source)
             selected = self.code_chunker
-        elif file_type in ("xlsx", "xlsm", "csv", "tsv"):
+        elif file_type in TABULAR_EXTENSIONS:
             logger.info("Routing '%s' -> tabular_chunker", loaded.source)
             selected = self.tabular_chunker
         else:
