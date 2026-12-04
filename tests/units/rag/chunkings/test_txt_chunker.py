@@ -125,12 +125,12 @@ def test_chunk_return_type_matches_annotation(sample_txt_file):
     assert get_origin(ret_hint) is list
     assert get_args(ret_hint) == (DocumentChunk,)
 
-    result = TXTChunker(path=sample_txt_file).chunk()
+    doc_id = uuid4()
+    result = TXTChunker(path=sample_txt_file).chunk(document_id=doc_id)
     assert isinstance(result, list)
     assert len(result) > 0
     assert all(isinstance(item, DocumentChunk) for item in result)
-    assert all(isinstance(item.document_id, UUID) for item in result)
-    assert len({item.document_id for item in result}) == 1
+    assert all(item.document_id == doc_id for item in result)
 
 
 def test_helper_return_types_match_annotations(txt_chunker):
@@ -178,9 +178,11 @@ def test_chunk_reads_txt_without_semantic_embedder(tmp_path, suffix):
     assert len(pipeline.transformations) == 1
     assert isinstance(pipeline.transformations[0], SentenceSplitter)
 
-    chunks = chunker.chunk()
+    doc_id = uuid4()
+    chunks = chunker.chunk(document_id=doc_id)
 
     assert len(chunks) == 1
+    assert chunks[0].document_id == doc_id
     assert chunks[0].type == "text"
     assert chunks[0].content == "First sentence. Second sentence."
     assert chunks[0].embed_text == "First sentence. Second sentence."
@@ -201,10 +203,12 @@ def test_chunk_with_semantic_splitter_splits_topics_and_links_neighbors(
     assert isinstance(pipeline.transformations[0], SemanticSplitterNodeParser)
     assert isinstance(pipeline.transformations[1], SentenceSplitter)
 
-    chunks = semantic_txt_chunker.chunk(path=sample_txt_file)
+    doc_id = uuid4()
+    chunks = semantic_txt_chunker.chunk(document_id=doc_id, path=sample_txt_file)
 
     assert len(chunks) >= 2
     assert all(isinstance(c, DocumentChunk) for c in chunks)
+    assert all(c.document_id == doc_id for c in chunks)
     assert all(c.metadata.source == str(sample_txt_file) for c in chunks)
     assert all(c.metadata.page == 1 for c in chunks)
     assert all(c.metadata.path is None for c in chunks)
@@ -226,7 +230,7 @@ def test_chunk_non_txt_extension_joins_lines_without_corrupting_words(
     log_file = tmp_path / "app.log"
     log_file.write_text("Line one.\nLine two.\n", encoding="utf-8")
 
-    chunks = txt_chunker.chunk(path=log_file)
+    chunks = txt_chunker.chunk(document_id=uuid4(), path=log_file)
 
     assert len(chunks) == 1
     assert chunks[0].content == "Line one. Line two."
@@ -240,6 +244,7 @@ def test_chunk_splits_long_text_using_tiktoken_and_links_neighbors(
     long_txt.write_text(sentences, encoding="utf-8")
 
     chunks = txt_chunker.chunk(
+        document_id=uuid4(),
         path=long_txt,
         chunk_size=100,
         chunk_overlap=10,
@@ -262,8 +267,8 @@ def test_chunk_reusable_instance_with_path_and_source_override(txt_chunker, tmp_
     file_b.write_text("Beta sentence.", encoding="utf-8")
 
     url_source = "https://bucket.example.com/docs/a.txt"
-    chunks_a = txt_chunker.chunk(path=file_a, source=url_source)
-    chunks_b = txt_chunker.chunk(path=file_b)
+    chunks_a = txt_chunker.chunk(document_id=uuid4(), path=file_a, source=url_source)
+    chunks_b = txt_chunker.chunk(document_id=uuid4(), path=file_b)
 
     assert all(c.metadata.source == url_source for c in chunks_a)
     assert all(c.metadata.source == str(file_b) for c in chunks_b)
@@ -276,19 +281,21 @@ def test_chunk_reusable_instance_with_path_and_source_override(txt_chunker, tmp_
 
 def test_chunk_raises_value_error_when_no_path_provided(txt_chunker):
     with pytest.raises(ValueError, match="Provide a file path."):
-        txt_chunker.chunk()
+        txt_chunker.chunk(document_id=uuid4())
 
 
 def test_chunk_raises_file_not_found_for_missing_file(txt_chunker, tmp_path):
     with pytest.raises(FileNotFoundError):
-        txt_chunker.chunk(path=tmp_path / "missing.txt")
+        txt_chunker.chunk(document_id=uuid4(), path=tmp_path / "missing.txt")
 
 
 def test_chunk_raises_value_error_when_overlap_exceeds_chunk_size(
     txt_chunker, sample_txt_file
 ):
     with pytest.raises(ValueError):
-        txt_chunker.chunk(path=sample_txt_file, chunk_size=50, chunk_overlap=100)
+        txt_chunker.chunk(
+            document_id=uuid4(), path=sample_txt_file, chunk_size=50, chunk_overlap=100
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -324,7 +331,7 @@ def test_schema_source_at_and_above_max_500_chars(
     prefix = "https://example.com/"
     source = prefix + "a" * (500 - len(prefix) + extra_chars)
 
-    chunks = txt_chunker.chunk(path=sample_txt_file, source=source)
+    chunks = txt_chunker.chunk(document_id=uuid4(), path=sample_txt_file, source=source)
 
     assert len(chunks) > 0
     for c in chunks:
@@ -378,7 +385,7 @@ def test_empty_or_whitespace_txt_returns_empty_list(
     empty_txt = tmp_path / "empty.txt"
     empty_txt.write_text(raw_content, encoding="utf-8")
 
-    chunks = semantic_txt_chunker.chunk(path=empty_txt)
+    chunks = semantic_txt_chunker.chunk(document_id=uuid4(), path=empty_txt)
 
     assert isinstance(chunks, list)
     assert chunks == []
@@ -388,7 +395,7 @@ def test_single_chunk_has_both_prev_and_next_none(txt_chunker, tmp_path):
     single = tmp_path / "single.txt"
     single.write_text("Only one short sentence.", encoding="utf-8")
 
-    chunks = txt_chunker.chunk(path=single)
+    chunks = txt_chunker.chunk(document_id=uuid4(), path=single)
 
     assert len(chunks) == 1
     assert chunks[0].metadata.prev_id is None

@@ -105,12 +105,12 @@ def test_chunk_return_type_matches_annotation(sample_md_file):
     assert get_origin(ret_hint) is list
     assert get_args(ret_hint) == (DocumentChunk,)
 
-    result = MDChunker(sample_md_file).chunk()
+    doc_id = uuid4()
+    result = MDChunker(sample_md_file).chunk(document_id=doc_id)
     assert isinstance(result, list)
     assert len(result) > 0
     assert all(isinstance(item, DocumentChunk) for item in result)
-    assert all(isinstance(item.document_id, UUID) for item in result)
-    assert len({item.document_id for item in result}) == 1
+    assert all(item.document_id == doc_id for item in result)
 
 
 def test_helper_return_types_match_annotations(md_chunker):
@@ -173,11 +173,13 @@ def test_chunk_reads_markdown_directly_without_liteparse(
     mock_parse = MagicMock(side_effect=AssertionError("LiteParse must not be called for .md"))
     monkeypatch.setattr(chunker.parser, "parse", mock_parse)
 
-    chunks = chunker.chunk()
+    doc_id = uuid4()
+    chunks = chunker.chunk(document_id=doc_id)
 
     mock_parse.assert_not_called()
     assert len(chunks) == 2
     assert all(isinstance(c, DocumentChunk) for c in chunks)
+    assert all(c.document_id == doc_id for c in chunks)
     assert all(c.type == "text" for c in chunks)
     assert all(c.metadata.page == 1 for c in chunks)
     assert all(c.asset_metadata is None for c in chunks)
@@ -198,10 +200,12 @@ def test_chunk_reads_markdown_directly_without_liteparse(
 
 
 def test_chunk_converts_simple_pdf_via_liteparse(md_chunker, sample_simple_pdf):
-    chunks = md_chunker.chunk(path=sample_simple_pdf)
+    doc_id = uuid4()
+    chunks = md_chunker.chunk(document_id=doc_id, path=sample_simple_pdf)
 
     assert len(chunks) >= 1
     assert all(isinstance(c, DocumentChunk) for c in chunks)
+    assert all(c.document_id == doc_id for c in chunks)
     assert all(c.type == "text" for c in chunks)
     assert all(c.asset_metadata is None for c in chunks)
     assert any("Simple PDF content" in (c.content or "") for c in chunks)
@@ -216,8 +220,8 @@ def test_chunk_reusable_instance_with_path_and_source_override(
     file_b.write_text("# B\n\nBeta content.\n", encoding="utf-8")
 
     url_source = "https://bucket.example.com/docs/a.md"
-    chunks_a = md_chunker.chunk(path=file_a, source=url_source)
-    chunks_b = md_chunker.chunk(path=file_b)
+    chunks_a = md_chunker.chunk(document_id=uuid4(), path=file_a, source=url_source)
+    chunks_b = md_chunker.chunk(document_id=uuid4(), path=file_b)
 
     assert all(c.metadata.source == url_source for c in chunks_a)
     assert all(c.metadata.source == str(file_b) for c in chunks_b)
@@ -229,6 +233,7 @@ def test_chunk_splits_long_markdown_using_tiktoken(md_chunker, tmp_path):
     long_md.write_text(f"# Long Section\n\n{sentences}\n", encoding="utf-8")
 
     chunks = md_chunker.chunk(
+        document_id=uuid4(),
         path=long_md,
         chunk_size=100,
         chunk_overlap=10,
@@ -245,12 +250,12 @@ def test_chunk_splits_long_markdown_using_tiktoken(md_chunker, tmp_path):
 
 def test_chunk_raises_value_error_when_no_path_provided(md_chunker):
     with pytest.raises(ValueError, match="Provide a file path."):
-        md_chunker.chunk()
+        md_chunker.chunk(document_id=uuid4())
 
 
 def test_chunk_raises_file_not_found_for_missing_md(md_chunker, tmp_path):
     with pytest.raises(FileNotFoundError):
-        md_chunker.chunk(path=tmp_path / "missing.md")
+        md_chunker.chunk(document_id=uuid4(), path=tmp_path / "missing.md")
 
 
 def test_chunk_propagates_liteparse_error_for_pdf(md_chunker, monkeypatch):
@@ -260,7 +265,7 @@ def test_chunk_propagates_liteparse_error_for_pdf(md_chunker, monkeypatch):
         MagicMock(side_effect=RuntimeError("corrupt pdf")),
     )
     with pytest.raises(RuntimeError, match="corrupt pdf"):
-        md_chunker.chunk(path="corrupt.pdf")
+        md_chunker.chunk(document_id=uuid4(), path="corrupt.pdf")
 
 
 # ---------------------------------------------------------------------------
@@ -296,7 +301,7 @@ def test_schema_source_at_and_above_max_500_chars(
     prefix = "https://example.com/"
     source = prefix + "a" * (500 - len(prefix) + extra_chars)
 
-    chunks = md_chunker.chunk(path=sample_md_file, source=source)
+    chunks = md_chunker.chunk(document_id=uuid4(), path=sample_md_file, source=source)
 
     assert len(chunks) > 0
     for c in chunks:
@@ -356,7 +361,7 @@ def test_empty_or_whitespace_md_returns_empty_list(
     empty_md = tmp_path / "empty.md"
     empty_md.write_text(raw_content, encoding="utf-8")
 
-    chunks = md_chunker.chunk(path=empty_md)
+    chunks = md_chunker.chunk(document_id=uuid4(), path=empty_md)
 
     assert isinstance(chunks, list)
     assert chunks == []
@@ -366,7 +371,7 @@ def test_markdown_without_headers_has_none_path(md_chunker, tmp_path):
     plain_md = tmp_path / "plain.md"
     plain_md.write_text("Just a plain paragraph with no headings.\n", encoding="utf-8")
 
-    chunks = md_chunker.chunk(path=plain_md)
+    chunks = md_chunker.chunk(document_id=uuid4(), path=plain_md)
 
     assert len(chunks) == 1
     assert chunks[0].metadata.path is None
@@ -384,7 +389,7 @@ def test_markdown_headers_inside_code_block_are_not_split(md_chunker, tmp_path):
         encoding="utf-8",
     )
 
-    chunks = md_chunker.chunk(path=code_md)
+    chunks = md_chunker.chunk(document_id=uuid4(), path=code_md)
 
     assert len(chunks) == 1
     assert "# Not a markdown header" in (chunks[0].content or "")
@@ -451,7 +456,11 @@ def test_chunk_pdf_mocked_liteparse_uses_target_path(md_chunker, monkeypatch):
 
     monkeypatch.setattr(md_chunker.parser, "parse", fake_parse)
 
-    chunks = md_chunker.chunk(path=Path("tmp/report.pdf"), source="https://example.com/report.pdf")
+    chunks = md_chunker.chunk(
+        document_id=uuid4(),
+        path=Path("tmp/report.pdf"),
+        source="https://example.com/report.pdf",
+    )
 
     assert seen_paths == [str(Path("tmp/report.pdf"))]
     assert len(chunks) == 1

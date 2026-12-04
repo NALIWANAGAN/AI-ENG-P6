@@ -1,5 +1,5 @@
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import tiktoken
 from llama_index.core import Document
@@ -50,6 +50,7 @@ class CodeChunker(BaseChunker):
 
     def chunk(
         self,
+        document_id: UUID,
         path: Path | str | None = None,
         source: str | None = None,
         content_hash: str | None = None,
@@ -91,7 +92,6 @@ class CodeChunker(BaseChunker):
         ).run(documents=[doc])
         
         chunks: list[DocumentChunk] = []
-        document_id = uuid4()
         for node in nodes:
             chunk = self._node_to_chunk(
                 document_id=document_id,

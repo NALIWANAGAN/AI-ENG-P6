@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Literal
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import duckdb
 import openpyxl
@@ -66,6 +66,7 @@ class TabularChunker(BaseChunker):
 
     def chunk(
         self,
+        document_id: UUID,
         path: Path | str | None = None,
         source: str | None = None,
         content_hash: str | None = None,
@@ -89,7 +90,6 @@ class TabularChunker(BaseChunker):
         source_slug = self._slugify(self.extract_source_stem(doc_source), fallback="doc")
 
         suffix = target.suffix.lower()
-        document_id = uuid4()
         chart_chunks: list[DocumentChunk] = []
         image_tasks: list[ImageTask] = []
         if suffix in (".csv", ".tsv"):

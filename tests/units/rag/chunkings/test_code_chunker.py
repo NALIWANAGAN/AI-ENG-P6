@@ -148,12 +148,12 @@ def test_chunk_return_type_matches_annotation(sample_py_file, fake_get_parser):
     assert get_origin(ret_hint) is list
     assert get_args(ret_hint) == (DocumentChunk,)
 
-    result = CodeChunker(path=sample_py_file).chunk()
+    doc_id = uuid4()
+    result = CodeChunker(path=sample_py_file).chunk(document_id=doc_id)
     assert isinstance(result, list)
     assert len(result) > 0
     assert all(isinstance(item, DocumentChunk) for item in result)
-    assert all(isinstance(item.document_id, UUID) for item in result)
-    assert len({item.document_id for item in result}) == 1
+    assert all(item.document_id == doc_id for item in result)
 
 
 def test_helper_return_types_match_annotations(code_chunker, fake_get_parser):
@@ -195,10 +195,12 @@ def test_chunk_known_code_file_splits_and_links_neighbors(
         max_chars=60,
     )
 
-    chunks = chunker.chunk()
+    doc_id = uuid4()
+    chunks = chunker.chunk(document_id=doc_id)
 
     assert len(chunks) == 3
     assert all(isinstance(c, DocumentChunk) for c in chunks)
+    assert all(c.document_id == doc_id for c in chunks)
     assert all(c.type == "code" for c in chunks)
     assert all(c.metadata.source == str(sample_py_file) for c in chunks)
     assert all(c.metadata.page == 1 for c in chunks)
@@ -235,10 +237,10 @@ def test_pipeline_caches_code_splitter_per_language(
     py2.write_text("def two():\n    return 2\n", encoding="utf-8")
     js1.write_text("function hi() { return 1; }\n", encoding="utf-8")
 
-    code_chunker.chunk(path=py1)
+    code_chunker.chunk(document_id=uuid4(), path=py1)
     first_py_splitter = code_chunker._splitters["python"]
-    code_chunker.chunk(path=py2)
-    code_chunker.chunk(path=js1)
+    code_chunker.chunk(document_id=uuid4(), path=py2)
+    code_chunker.chunk(document_id=uuid4(), path=js1)
 
     # get_parser called once per unique language, not twice for python
     assert fake_get_parser.call_count == 2
@@ -262,7 +264,9 @@ def test_chunk_unknown_extension_falls_back_to_sentence_splitter(
     assert len(pipeline.transformations) == 1
     assert isinstance(pipeline.transformations[0], SentenceSplitter)
 
-    chunks = code_chunker.chunk(path=unknown_file, chunk_size=100, chunk_overlap=10)
+    chunks = code_chunker.chunk(
+        document_id=uuid4(), path=unknown_file, chunk_size=100, chunk_overlap=10
+    )
 
     fake_get_parser.assert_not_called()
     assert len(chunks) > 1
@@ -286,8 +290,8 @@ def test_chunk_reusable_instance_with_path_and_source_override(
     file_b.write_text("y = 2\n", encoding="utf-8")
 
     url_source = "https://bucket.example.com/src/a.py"
-    chunks_a = code_chunker.chunk(path=file_a, source=url_source)
-    chunks_b = code_chunker.chunk(path=file_b)
+    chunks_a = code_chunker.chunk(document_id=uuid4(), path=file_a, source=url_source)
+    chunks_b = code_chunker.chunk(document_id=uuid4(), path=file_b)
 
     assert all(c.metadata.source == url_source for c in chunks_a)
     assert all(c.metadata.source == str(file_b) for c in chunks_b)
@@ -300,12 +304,12 @@ def test_chunk_reusable_instance_with_path_and_source_override(
 
 def test_chunk_raises_value_error_when_no_path_provided(code_chunker):
     with pytest.raises(ValueError, match="Provide a file path."):
-        code_chunker.chunk()
+        code_chunker.chunk(document_id=uuid4())
 
 
 def test_chunk_raises_file_not_found_for_missing_file(code_chunker, tmp_path):
     with pytest.raises(FileNotFoundError):
-        code_chunker.chunk(path=tmp_path / "missing.py")
+        code_chunker.chunk(document_id=uuid4(), path=tmp_path / "missing.py")
 
 
 def test_chunk_propagates_get_parser_error(code_chunker, sample_py_file, monkeypatch):
@@ -314,7 +318,7 @@ def test_chunk_propagates_get_parser_error(code_chunker, sample_py_file, monkeyp
         MagicMock(side_effect=RuntimeError("grammar download failed")),
     )
     with pytest.raises(RuntimeError, match="grammar download failed"):
-        code_chunker.chunk(path=sample_py_file)
+        code_chunker.chunk(document_id=uuid4(), path=sample_py_file)
 
 
 def test_chunk_raises_value_error_on_ast_parse_error(
@@ -325,7 +329,7 @@ def test_chunk_raises_value_error_on_ast_parse_error(
         MagicMock(return_value=FakeErrorParser()),
     )
     with pytest.raises(ValueError, match="Could not parse code with language python"):
-        code_chunker.chunk(path=sample_py_file)
+        code_chunker.chunk(document_id=uuid4(), path=sample_py_file)
 
 
 def test_chunk_raises_value_error_when_overlap_exceeds_chunk_size_on_fallback(
@@ -334,7 +338,7 @@ def test_chunk_raises_value_error_when_overlap_exceeds_chunk_size_on_fallback(
     f = tmp_path / "plain.conf"
     f.write_text("key = value\n", encoding="utf-8")
     with pytest.raises(ValueError):
-        code_chunker.chunk(path=f, chunk_size=50, chunk_overlap=100)
+        code_chunker.chunk(document_id=uuid4(), path=f, chunk_size=50, chunk_overlap=100)
 
 
 # ---------------------------------------------------------------------------
@@ -370,7 +374,7 @@ def test_schema_source_at_and_above_max_500_chars(
     prefix = "https://example.com/"
     source = prefix + "a" * (500 - len(prefix) + extra_chars)
 
-    chunks = code_chunker.chunk(path=sample_py_file, source=source)
+    chunks = code_chunker.chunk(document_id=uuid4(), path=sample_py_file, source=source)
 
     assert len(chunks) > 0
     for c in chunks:
@@ -425,7 +429,7 @@ def test_empty_or_whitespace_file_returns_empty_list(
     empty_file = tmp_path / f"empty{suffix}"
     empty_file.write_text(raw_content, encoding="utf-8")
 
-    chunks = code_chunker.chunk(path=empty_file)
+    chunks = code_chunker.chunk(document_id=uuid4(), path=empty_file)
 
     fake_get_parser.assert_not_called()
     assert isinstance(chunks, list)
@@ -438,7 +442,7 @@ def test_single_chunk_has_both_prev_and_next_none(
     single = tmp_path / "single.py"
     single.write_text("x = 42\n", encoding="utf-8")
 
-    chunks = code_chunker.chunk(path=single)
+    chunks = code_chunker.chunk(document_id=uuid4(), path=single)
 
     assert len(chunks) == 1
     assert chunks[0].metadata.prev_id is None
@@ -451,7 +455,7 @@ def test_known_code_file_ignores_invalid_utf8_bytes(
     bad_bytes_file = tmp_path / "latin.py"
     bad_bytes_file.write_bytes(b"x = 1  # \xff\xfe comment\n")
 
-    chunks = code_chunker.chunk(path=bad_bytes_file)
+    chunks = code_chunker.chunk(document_id=uuid4(), path=bad_bytes_file)
 
     assert len(chunks) == 1
     assert "x = 1" in (chunks[0].content or "")

@@ -1,7 +1,7 @@
 import hashlib
 from pathlib import Path
 from typing import get_args, get_origin, get_type_hints
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from llama_index.core.schema import NodeRelationship, RelatedNodeInfo, TextNode
@@ -15,6 +15,7 @@ class ConcreteChunker(BaseChunker):
 
     def chunk(
         self,
+        document_id: UUID,
         path: Path | str | None = None,
         source: str | None = None,
         content_hash: str | None = None,
@@ -23,7 +24,7 @@ class ConcreteChunker(BaseChunker):
         return [
             DocumentChunk(
                 id=uuid4(),
-                document_id=uuid4(),
+                document_id=document_id,
                 type="text",
                 content="sample",
                 embed_text="sample",
@@ -124,16 +125,20 @@ def test_init_source_without_path():
 
 
 def test_base_chunk_return_type_annotation_matches_concrete_output():
-    ret_hint = get_type_hints(BaseChunker.chunk)["return"]
+    hints = get_type_hints(BaseChunker.chunk)
+    assert hints["document_id"] is UUID
+    ret_hint = hints["return"]
     assert get_origin(ret_hint) is list
     assert get_args(ret_hint) == (DocumentChunk,)
 
+    doc_id = uuid4()
     c = ConcreteChunker("docs/sample.md")
-    result = c.chunk()
+    result = c.chunk(document_id=doc_id)
 
     assert isinstance(result, list)
     assert len(result) == 1
     assert all(isinstance(item, DocumentChunk) for item in result)
+    assert result[0].document_id == doc_id
 
 
 def test_extract_content_hash_priority_and_return_type():

@@ -69,6 +69,7 @@ class BaseChunker(ABC):
     @abstractmethod
     def chunk(
         self,
+        document_id: UUID,
         path: Path | str | None = None,
         source: str | None = None,
         content_hash: str | None = None,

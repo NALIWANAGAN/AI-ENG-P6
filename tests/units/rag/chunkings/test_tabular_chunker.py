@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import get_args, get_origin, get_type_hints
 from unittest.mock import AsyncMock
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import duckdb
 import openpyxl
@@ -104,15 +104,16 @@ def test_chunk_return_type_annotation_and_document_id_consistency(
     csv_path.write_text("name,amount\nAlpha,100\nBeta,200\n", encoding="utf-8")
 
     chunker = TabularChunker()
-    run_1 = chunker.chunk(path=csv_path)
-    run_2 = chunker.chunk(path=csv_path)
+    doc_id_1 = uuid4()
+    doc_id_2 = uuid4()
+    run_1 = chunker.chunk(document_id=doc_id_1, path=csv_path)
+    run_2 = chunker.chunk(document_id=doc_id_2, path=csv_path)
 
     assert len(run_1) == 2  # schema parent + small table child
     assert all(isinstance(c, DocumentChunk) for c in run_1)
-    assert all(isinstance(c.document_id, UUID) for c in run_1)
-    # All chunks from the same chunk() call share one document_id
-    assert len({c.document_id for c in run_1}) == 1
-    # Separate chunk() calls assign distinct document_ids
+    assert all(c.document_id == doc_id_1 for c in run_1)
+    assert all(c.document_id == doc_id_2 for c in run_2)
+    # Distinct caller document_ids are preserved per chunk() call
     assert run_1[0].document_id != run_2[0].document_id
 
 
@@ -135,9 +136,10 @@ def test_csv_large_table_grouping_summaries_and_duckdb_persistence(
 
     db_path = tmp_path / "tabular.duckdb"
     chunker = TabularChunker(duckdb_path=db_path, small_table_row_limit=10)
-    chunks = chunker.chunk(path=csv_path)
+    doc_id = uuid4()
+    chunks = chunker.chunk(document_id=doc_id, path=csv_path)
 
-    assert len({c.document_id for c in chunks}) == 1
+    assert {c.document_id for c in chunks} == {doc_id}
     assert all(c.metadata.content_hash == expected_hash for c in chunks)
     assert all(c.metadata.source == str(csv_path) for c in chunks)
 
@@ -182,7 +184,7 @@ def test_tsv_and_html_table_format(tmp_path: Path) -> None:
     tsv_path.write_text("col_a\tcol_b\n1\t2\n3\t4\n", encoding="utf-8")
 
     chunks = TabularChunker(table_format="html").chunk(
-        path=tsv_path, content_hash="explicit-hash-123"
+        document_id=uuid4(), path=tsv_path, content_hash="explicit-hash-123"
     )
 
     table_chunks = [c for c in chunks if c.type == "table"]
@@ -253,18 +255,21 @@ def test_excel_multitab_blocks_fks_charts_and_attached_images(
     wb.save(xlsx_path)
 
     # 1. Default extract_images=False skips attached images and makes zero VLM calls
-    chunks_no_img = TabularChunker().chunk(path=xlsx_path)
+    doc_id_no_img = uuid4()
+    chunks_no_img = TabularChunker().chunk(document_id=doc_id_no_img, path=xlsx_path)
     assert all(c.type != "image" for c in chunks_no_img)
     assert stub_vlm.instances == []
-    assert len({c.document_id for c in chunks_no_img}) == 1
+    assert {c.document_id for c in chunks_no_img} == {doc_id_no_img}
 
     # 2. extract_images=True extracts attached image with context & stubbed VLM
-    chunks = TabularChunker(extract_images=True).chunk(path=xlsx_path)
+    doc_id_with_img = uuid4()
+    chunks = TabularChunker(extract_images=True).chunk(
+        document_id=doc_id_with_img, path=xlsx_path
+    )
 
-    # Every chunk (narrative, KPI, schema, table, chart, image) shares ONE document_id
+    # Every chunk (narrative, KPI, schema, table, chart, image) carries the caller's document_id
     doc_ids = {c.document_id for c in chunks}
-    assert len(doc_ids) == 1
-    assert isinstance(next(iter(doc_ids)), UUID)
+    assert doc_ids == {doc_id_with_img}
 
     # FK join enriched Orders with Acme Corp despite int vs float key types
     ord_tables = [c for c in chunks if c.type == "table" and "Orders" in (c.metadata.path or "")]
@@ -314,7 +319,7 @@ def test_empty_or_whitespace_csv_returns_empty_list(
 ) -> None:
     p = tmp_path / "empty.csv"
     p.write_text(raw_content, encoding="utf-8")
-    assert TabularChunker().chunk(path=p) == []
+    assert TabularChunker().chunk(document_id=uuid4(), path=p) == []
 
 
 def test_long_source_over_500_chars_is_truncated(tmp_path: Path) -> None:
@@ -322,7 +327,7 @@ def test_long_source_over_500_chars_is_truncated(tmp_path: Path) -> None:
     p.write_text("a,b\n1,2\n", encoding="utf-8")
     long_source = "https://example.com/files/data.csv?token=" + ("x" * 600)
 
-    chunks = TabularChunker().chunk(path=p, source=long_source)
+    chunks = TabularChunker().chunk(document_id=uuid4(), path=p, source=long_source)
 
     assert len(chunks) > 0
     assert all(len(c.metadata.source) == 500 for c in chunks)
@@ -335,12 +340,12 @@ def test_sad_paths_missing_path_nonexistent_and_unsupported_format(
     chunker = TabularChunker()
 
     with pytest.raises(ValueError, match="Provide a file path"):
-        chunker.chunk()
+        chunker.chunk(document_id=uuid4())
 
     with pytest.raises(FileNotFoundError):
-        chunker.chunk(path=tmp_path / "does_not_exist.csv")
+        chunker.chunk(document_id=uuid4(), path=tmp_path / "does_not_exist.csv")
 
     bad = tmp_path / "notes.txt"
     bad.write_text("not tabular", encoding="utf-8")
     with pytest.raises(ValueError, match="Unsupported tabular format"):
-        chunker.chunk(path=bad)
+        chunker.chunk(document_id=uuid4(), path=bad)

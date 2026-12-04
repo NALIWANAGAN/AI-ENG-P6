@@ -1,5 +1,6 @@
 import logging
 from pathlib import Path
+from uuid import UUID
 
 import pymupdf
 from llama_index.embeddings.huggingface import HuggingFaceEmbedding
@@ -100,7 +101,11 @@ class FactoryChunker:
         return PDFTriage.FAST_CHUNKING
 
 
-    def factory_chunker(self, loaded: LoadedFile) -> list[DocumentChunk]:
+    def factory_chunker(
+        self,
+        document_id: UUID,
+        loaded: LoadedFile
+    ) -> list[DocumentChunk]:
         """Load file(s) from URL or local path/dir, check file type, triage, and chunk."""
         file_type = self.detect_file_type(loaded.local_path)
         logger.info("Detected file_type='%s' for: %s", file_type, loaded.source)
@@ -138,6 +143,7 @@ class FactoryChunker:
             raise ValueError(f"Unsupported file type '{file_type}': {loaded.source}")
 
         chunks = selected.chunk(
+            document_id=document_id,
             path=loaded.local_path,
             source=loaded.source,
             content_hash=loaded.content_hash,

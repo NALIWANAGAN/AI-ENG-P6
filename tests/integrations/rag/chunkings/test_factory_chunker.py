@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import openpyxl
@@ -287,13 +287,19 @@ def load_and_chunk(
     factory: FactoryChunker,
     target: Path | str,
     loader: FileLoader | None = None,
+    document_id: UUID | None = None,
 ) -> list[DocumentChunk]:
     """Run FileLoader -> FactoryChunker in the caller loop pattern."""
     file_loader = loader if loader is not None else FileLoader()
     chunks: list[DocumentChunk] = []
     with file_loader.load(target) as loaded_files:
         for loaded in loaded_files:
-            chunks.extend(factory.factory_chunker(loaded))
+            doc_id = (
+                document_id
+                if (document_id is not None and len(loaded_files) == 1)
+                else uuid4()
+            )
+            chunks.extend(factory.factory_chunker(document_id=doc_id, loaded=loaded))
     return chunks
 
 
@@ -475,9 +481,11 @@ def test_factory_accepts_loaded_file_directly_without_file_loader(
         is_temp=False,
     )
 
-    chunks = factory.factory_chunker(loaded)
+    doc_id = uuid4()
+    chunks = factory.factory_chunker(document_id=doc_id, loaded=loaded)
 
     assert len(chunks) >= 1
+    assert all(c.document_id == doc_id for c in chunks)
     assert all(c.metadata.source == "https://storage.example.com/direct.md" for c in chunks)
     assert all(c.metadata.content_hash == "custom-precomputed-sha256" for c in chunks)
 
@@ -535,13 +543,13 @@ def test_factory_chunks_image_only_pdf_without_real_llm_or_local_vlm(
     pdf_path = make_image_only_pdf(tmp_path / "Test Diagram & Chart.pdf")
     expected_hash = sha256_file(pdf_path)
 
-    chunks = load_and_chunk(factory, pdf_path)
+    doc_id = uuid4()
+    chunks = load_and_chunk(factory, pdf_path, document_id=doc_id)
 
     assert len(chunks) >= 1
     assert all(c.metadata.source == str(pdf_path) for c in chunks)
     assert all(c.metadata.content_hash == expected_hash for c in chunks)
-    assert len({c.document_id for c in chunks}) == 1
-    assert isinstance(chunks[0].document_id, UUID)
+    assert {c.document_id for c in chunks} == {doc_id}
 
     image_chunks = [c for c in chunks if c.type == "image"]
     assert len(image_chunks) >= 1

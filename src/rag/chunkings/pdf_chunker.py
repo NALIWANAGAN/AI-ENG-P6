@@ -59,6 +59,7 @@ class PDFChunker(BaseChunker):
 
     def chunk(
         self,
+        document_id: UUID,
         path: Path | str | None = None,
         source: str | None = None,
         content_hash: str | None = None,
@@ -85,7 +86,6 @@ class PDFChunker(BaseChunker):
         doc_source = resolved_source[:500]
         chunks: list[DocumentChunk] = []
         asset_counter = 0
-        document_id = uuid4()
         for node in nodes:
             chunk, asset_counter = self._node_to_chunk(
                 document_id=document_id,

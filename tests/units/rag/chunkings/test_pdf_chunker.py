@@ -208,11 +208,13 @@ def test_chunk_return_type_matches_annotation(pdf_chunker, sample_doc, monkeypat
         "convert",
         lambda *args, **kwargs: SimpleNamespace(document=sample_doc),
     )
-    result = pdf_chunker.chunk()
+    doc_id = uuid4()
+    result = pdf_chunker.chunk(document_id=doc_id)
 
     assert isinstance(result, list)
     assert len(result) > 0
     assert all(isinstance(item, DocumentChunk) for item in result)
+    assert all(item.document_id == doc_id for item in result)
 
 
 def test_helper_return_types_match_annotations(pdf_chunker):
@@ -298,13 +300,13 @@ def test_chunk_default_parser_maps_all_fields(sample_doc, monkeypatch):
         lambda *args, **kwargs: SimpleNamespace(document=sample_doc),
     )
 
-    chunks = chunker.chunk()
+    doc_id = uuid4()
+    chunks = chunker.chunk(document_id=doc_id)
 
     assert len(chunks) == 3
 
     doc_ids = {c.document_id for c in chunks}
-    assert len(doc_ids) == 1
-    assert isinstance(next(iter(doc_ids)), UUID)
+    assert doc_ids == {doc_id}
 
     parent_ids = {c.metadata.parent_id for c in chunks}
     assert len(parent_ids) == 1
@@ -357,7 +359,7 @@ def test_chunk_merges_peers_when_enabled(sample_doc, monkeypatch):
         lambda *args, **kwargs: SimpleNamespace(document=sample_doc),
     )
 
-    chunks = chunker.chunk()
+    chunks = chunker.chunk(document_id=uuid4())
 
     assert len(chunks) == 1
     assert isinstance(chunks[0], DocumentChunk)
@@ -376,8 +378,8 @@ def test_chunk_reusable_instance_with_path_and_source_override(sample_doc, monke
     monkeypatch.setattr(reusable.converter, "convert", fake_convert)
 
     url_source = "https://bucket.example.com/docs/a.pdf"
-    chunks_a = reusable.chunk(path=Path("tmp/a.pdf"), source=url_source)
-    chunks_b = reusable.chunk(path=Path("tmp/b.pdf"))
+    chunks_a = reusable.chunk(document_id=uuid4(), path=Path("tmp/a.pdf"), source=url_source)
+    chunks_b = reusable.chunk(document_id=uuid4(), path=Path("tmp/b.pdf"))
 
     assert seen_paths == [Path("tmp/a.pdf"), Path("tmp/b.pdf")]
     assert all(c.metadata.source == url_source for c in chunks_a)
@@ -392,7 +394,7 @@ def test_chunk_reusable_instance_with_path_and_source_override(sample_doc, monke
 def test_chunk_raises_value_error_when_no_path_provided():
     reusable = PDFChunker()
     with pytest.raises(ValueError, match="Provide a file path."):
-        reusable.chunk()
+        reusable.chunk(document_id=uuid4())
 
 
 def test_chunk_propagates_converter_error(pdf_chunker, monkeypatch):
@@ -402,7 +404,7 @@ def test_chunk_propagates_converter_error(pdf_chunker, monkeypatch):
         MagicMock(side_effect=FileNotFoundError("File does not exist")),
     )
     with pytest.raises(FileNotFoundError, match="File does not exist"):
-        pdf_chunker.chunk()
+        pdf_chunker.chunk(document_id=uuid4())
 
 
 def test_chunk_raises_validation_error_on_invalid_docling_json(
@@ -415,7 +417,7 @@ def test_chunk_raises_validation_error_on_invalid_docling_json(
         lambda *args, **kwargs: SimpleNamespace(document=bad_doc),
     )
     with pytest.raises(ValidationError):
-        pdf_chunker.chunk()
+        pdf_chunker.chunk(document_id=uuid4())
 
 
 def test_schema_rejects_invalid_values():
@@ -490,7 +492,7 @@ def test_schema_source_at_and_above_max_500_chars(extra_chars, monkeypatch):
         lambda *args, **kwargs: SimpleNamespace(document=doc),
     )
 
-    chunks = chunker.chunk()
+    chunks = chunker.chunk(document_id=uuid4())
 
     assert len(chunks) == 1
     assert len(chunks[0].metadata.source) == 500
@@ -597,7 +599,7 @@ def test_empty_document_returns_empty_list(pdf_chunker, monkeypatch):
         lambda *args, **kwargs: SimpleNamespace(document=empty_doc),
     )
 
-    chunks = pdf_chunker.chunk()
+    chunks = pdf_chunker.chunk(document_id=uuid4())
 
     assert isinstance(chunks, list)
     assert chunks == []
@@ -612,7 +614,7 @@ def test_single_chunk_document_has_no_prev_or_next(pdf_chunker, monkeypatch):
         lambda *args, **kwargs: SimpleNamespace(document=doc),
     )
 
-    chunks = pdf_chunker.chunk()
+    chunks = pdf_chunker.chunk(document_id=uuid4())
 
     assert len(chunks) == 1
     assert chunks[0].metadata.prev_id is None
