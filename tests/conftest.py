@@ -20,7 +20,7 @@ import clients.s3_client as s3_module
 from core.settings import settings
 
 # Register all ORM models on Base.metadata
-from rag.models import ingestion  # noqa: F401
+from rag.ingestion_pipeline import model  # noqa: F401
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 

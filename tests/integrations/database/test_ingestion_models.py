@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.db_session import get_async_db
 from rag.chunkings.schema import PDFTriage
-from rag.models.ingestion import (
+from rag.ingestion_pipeline.model import (
     AssetType,
     ChunkAsset,
     Document,
