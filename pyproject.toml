@@ -39,4 +39,4 @@ testpaths = ["tests"]
 addopts = ["--import-mode=importlib"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src"]
+packages = ["src/core", "src/rag"]
