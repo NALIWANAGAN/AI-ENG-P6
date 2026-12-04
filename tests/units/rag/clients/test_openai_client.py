@@ -5,7 +5,7 @@ import pytest
 from openai import AsyncOpenAI, OpenAIError
 from pydantic import SecretStr
 
-import rag.clients.openai_client as openai_module
+import clients.openai_client as openai_module
 from core.settings import settings
 
 

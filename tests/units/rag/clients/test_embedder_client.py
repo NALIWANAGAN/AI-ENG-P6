@@ -5,7 +5,7 @@ import pytest
 from openai import AsyncOpenAI, OpenAIError
 from pydantic import SecretStr
 
-import rag.clients.embedder_client as embedder_module
+import clients.embedder_client as embedder_module
 from core.settings import settings
 
 

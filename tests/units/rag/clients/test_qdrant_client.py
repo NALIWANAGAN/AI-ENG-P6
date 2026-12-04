@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from pydantic import SecretStr
 
-import rag.clients.qdrant_client as qdrant_module
+import clients.qdrant_client as qdrant_module
 from core.settings import settings
 
 

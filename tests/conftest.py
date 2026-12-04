@@ -1,9 +1,9 @@
 from unittest.mock import AsyncMock, MagicMock
 import pytest
 
-import rag.clients.embedder_client as embedder_module
-import rag.clients.openai_client as openai_module
-import rag.clients.qdrant_client as qdrant_module
+import clients.embedder_client as embedder_module
+import clients.openai_client as openai_module
+import clients.qdrant_client as qdrant_module
 
 @pytest.fixture
 def anyio_backend():
