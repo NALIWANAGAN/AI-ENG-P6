@@ -1,0 +1,192 @@
+import pytest
+
+import main as main_module
+
+
+@pytest.mark.anyio
+class TestAppLifespan:
+    async def test_happy_lifespan_initializes_and_closes_all_clients_in_order(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        events: list[str] = []
+
+        def record(name: str):
+            async def _step() -> None:
+                events.append(name)
+
+            return _step
+
+        class FakeDocumentVectorStore:
+            def __init__(self, **kwargs):
+                self.kwargs = kwargs
+                events.append(f"vector_store_init:{kwargs.get('vector_name')}")
+
+            async def ensure_payload_indexes(self) -> None:
+                events.append("ensure_payload_indexes")
+
+        monkeypatch.setattr(
+            main_module, "init_postgres_client", record("init_postgres")
+        )
+        monkeypatch.setattr(main_module, "init_qdrant_client", record("init_qdrant"))
+        monkeypatch.setattr(
+            main_module, "DocumentVectorStore", FakeDocumentVectorStore
+        )
+        monkeypatch.setattr(main_module, "init_s3_client", record("init_s3"))
+        monkeypatch.setattr(main_module, "close_s3_connection", record("close_s3"))
+        monkeypatch.setattr(
+            main_module, "close_qdrant_connection", record("close_qdrant")
+        )
+        monkeypatch.setattr(
+            main_module, "close_postgres_connection", record("close_postgres")
+        )
+        monkeypatch.setattr(
+            main_module, "close_embedder_connection", record("close_embedder")
+        )
+        monkeypatch.setattr(
+            main_module, "close_model_connection", record("close_openai")
+        )
+
+        async with main_module.lifespan(main_module.app):
+            assert events == [
+                "init_postgres",
+                "init_qdrant",
+                "vector_store_init:dense",
+                "ensure_payload_indexes",
+                "init_s3",
+            ]
+
+        assert events == [
+            "init_postgres",
+            "init_qdrant",
+            "vector_store_init:dense",
+            "ensure_payload_indexes",
+            "init_s3",
+            "close_s3",
+            "close_qdrant",
+            "close_postgres",
+            "close_embedder",
+            "close_openai",
+        ]
+
+    async def test_sad_partial_startup_failure_closes_clients_and_reraises(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        events: list[str] = []
+
+        def record(name: str):
+            async def _step() -> None:
+                events.append(name)
+
+            return _step
+
+        class FakeDocumentVectorStore:
+            def __init__(self, **kwargs):
+                pass
+
+            async def ensure_payload_indexes(self) -> None:
+                events.append("ensure_payload_indexes")
+
+        async def fail_s3() -> None:
+            events.append("init_s3_fail")
+            raise RuntimeError("MinIO offline")
+
+        monkeypatch.setattr(
+            main_module, "init_postgres_client", record("init_postgres")
+        )
+        monkeypatch.setattr(main_module, "init_qdrant_client", record("init_qdrant"))
+        monkeypatch.setattr(
+            main_module, "DocumentVectorStore", FakeDocumentVectorStore
+        )
+        monkeypatch.setattr(main_module, "init_s3_client", fail_s3)
+        monkeypatch.setattr(main_module, "close_s3_connection", record("close_s3"))
+        monkeypatch.setattr(
+            main_module, "close_qdrant_connection", record("close_qdrant")
+        )
+        monkeypatch.setattr(
+            main_module, "close_postgres_connection", record("close_postgres")
+        )
+        monkeypatch.setattr(
+            main_module, "close_embedder_connection", record("close_embedder")
+        )
+        monkeypatch.setattr(
+            main_module, "close_model_connection", record("close_openai")
+        )
+
+        with pytest.raises(RuntimeError, match="MinIO offline"):
+            async with main_module.lifespan(main_module.app):
+                pytest.fail("Lifespan should not yield after startup failure")
+
+        assert events == [
+            "init_postgres",
+            "init_qdrant",
+            "ensure_payload_indexes",
+            "init_s3_fail",
+            "close_s3",
+            "close_qdrant",
+            "close_postgres",
+            "close_embedder",
+            "close_openai",
+        ]
+
+    async def test_edge_shutdown_continues_closing_remaining_clients_on_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        events: list[str] = []
+
+        def record(name: str):
+            async def _step() -> None:
+                events.append(name)
+
+            return _step
+
+        class FakeDocumentVectorStore:
+            def __init__(self, **kwargs):
+                pass
+
+            async def ensure_payload_indexes(self) -> None:
+                events.append("ensure_payload_indexes")
+
+        async def fail_qdrant_close() -> None:
+            events.append("close_qdrant_fail")
+            raise RuntimeError("Qdrant close failed")
+
+        monkeypatch.setattr(
+            main_module, "init_postgres_client", record("init_postgres")
+        )
+        monkeypatch.setattr(main_module, "init_qdrant_client", record("init_qdrant"))
+        monkeypatch.setattr(
+            main_module, "DocumentVectorStore", FakeDocumentVectorStore
+        )
+        monkeypatch.setattr(main_module, "init_s3_client", record("init_s3"))
+        monkeypatch.setattr(main_module, "close_s3_connection", record("close_s3"))
+        monkeypatch.setattr(
+            main_module, "close_qdrant_connection", fail_qdrant_close
+        )
+        monkeypatch.setattr(
+            main_module, "close_postgres_connection", record("close_postgres")
+        )
+        monkeypatch.setattr(
+            main_module, "close_embedder_connection", record("close_embedder")
+        )
+        monkeypatch.setattr(
+            main_module, "close_model_connection", record("close_openai")
+        )
+
+        async with main_module.lifespan(main_module.app):
+            pass
+
+        assert events == [
+            "init_postgres",
+            "init_qdrant",
+            "ensure_payload_indexes",
+            "init_s3",
+            "close_s3",
+            "close_qdrant_fail",
+            "close_postgres",
+            "close_embedder",
+            "close_openai",
+        ]
+
+
+def test_app_wires_lifespan_context() -> None:
+    assert main_module.app.router.lifespan_context is not None

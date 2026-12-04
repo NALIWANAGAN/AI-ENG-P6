@@ -8,3 +8,7 @@ model_client = AsyncOpenAI(
         if settings.LLM_API_KEY else "no-api-key"
     )
 )
+
+
+async def close_model_connection() -> None:
+    await model_client.close()

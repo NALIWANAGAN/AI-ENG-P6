@@ -8,3 +8,7 @@ embedder_model = AsyncOpenAI(
             if settings.EMBEDDING_MODEL_API_KEY else "no-api-key"
         ),
     )
+
+
+async def close_embedder_connection() -> None:
+    await embedder_model.close()

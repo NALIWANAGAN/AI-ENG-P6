@@ -1,5 +1,5 @@
 from typing import Literal
-from pydantic import SecretStr
+from pydantic import PostgresDsn, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
@@ -13,6 +13,10 @@ class Settings(BaseSettings):
     DEBUG: bool = True
     ENVIRONMENT: Literal["dev", "prod", "test"] = "dev"
     LOG_LEVEL: str = "INFO"
+    
+    API_DOCS_URL: str =  "/something"
+    API_REDOC_URL: str =  "/something"
+    OPENAPI_URL: str =  "/something.json"
 
     RUNNING_LOCALLY: bool = False
     
@@ -30,13 +34,35 @@ class Settings(BaseSettings):
     QDRANT_API_KEY: SecretStr | None = SecretStr("provide_a_value")
     QDRANT_CLUSTER_ENDPOINT: str | None = None
     
+    # Postgres - Supabase or cloud-based compatible
+    DATABASE_URL: str | None = None
+    TEST_DATABASE_URL: str | None = None
+    
     # STORAGE - compatible to local s3 (via MinIo) and Supabase cloud or self hosted
     S3_SERVICE_PROTOCOL: str = "s3"
-    S3_ENDPOINT_URL: str = "http://127.0.0" 
+    S3_ENDPOINT_URL: str | None = "http://127.0.0.1:9000"
     S3_ACCESS_KEY: SecretStr | None = SecretStr("provide_a_value")
     S3_SECRET_KEY: SecretStr | None = SecretStr("provide_a_value")
     S3_BUCKET_NAME: str = "project-storage"
     S3_REGION: str = "local"
+
+    @property
+    def async_database_url(self) -> str:
+        url = (
+            self.TEST_DATABASE_URL
+            if self.ENVIRONMENT == "test" and self.TEST_DATABASE_URL
+            else self.DATABASE_URL
+        )
+        if not url:
+            raise ValueError("DATABASE_URL is not configured.")
+        if url.startswith("postgresql://"):
+            url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
+        elif url.startswith("postgres://"):
+            url = url.replace("postgres://", "postgresql+asyncpg://", 1)
+        # Strip ?schema=... if present to avoid driver issues with asyncpg
+        if "?schema=" in url:
+            url = url.split("?schema=")[0]
+        return url
 
 
 settings = Settings()

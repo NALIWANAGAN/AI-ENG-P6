@@ -15,8 +15,10 @@ async def init_qdrant_client():
 
 async def close_qdrant_connection():
     global _qdrant_client
-    if _qdrant_client:
-        await _qdrant_client.close()
+    client = _qdrant_client
+    _qdrant_client = None
+    if client:
+        await client.close()
 
 def qdrant_client() -> AsyncQdrantClient:
     return _qdrant_client
