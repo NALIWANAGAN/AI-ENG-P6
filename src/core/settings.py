@@ -45,6 +45,8 @@ class Settings(BaseSettings):
     S3_SECRET_KEY: SecretStr | None = SecretStr("provide_a_value")
     S3_BUCKET_NAME: str = "project-storage"
     S3_REGION: str = "local"
+    
+    EXPIRES_IN: int = 3600
 
     @property
     def async_database_url(self) -> str:
