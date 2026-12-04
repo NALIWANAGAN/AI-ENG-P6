@@ -1,6 +1,6 @@
 {
     "$schema": "https://benjibenji20.dev/schemas/portfolio.v1.json",
-    "track": false,
+    "track": true,
     "requireHumanApproval": true,
     "mediaPreferences": {
         "captureScreenshots": false,
