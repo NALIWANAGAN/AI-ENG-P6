@@ -10,8 +10,8 @@ from llama_index.core.node_parser.text.utils import split_by_regex
 from llama_index.core.schema import BaseNode, MetadataMode
 from tree_sitter_language_pack import get_parser
 
-from rag.chunckings.base import BaseChunker
-from rag.chunckings.schema import DocumentChunk, DocumentMetadata
+from rag.chunkings.base import BaseChunker
+from rag.chunkings.schema import DocumentChunk, DocumentMetadata
 
 # Map language-specific Tree-sitter node types to generic categories
 EXT_TO_LANG: dict[str, str] = {

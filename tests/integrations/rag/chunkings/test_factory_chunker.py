@@ -16,13 +16,13 @@ from openai import APIConnectionError, RateLimitError
 from openpyxl.drawing.image import Image as XLImage
 from PIL import Image, ImageDraw
 
-from rag.chunckings.code_chunker import CodeChunker
-from rag.chunckings.factory_chunker import FactoryChunker
-from rag.chunckings.md_chunker import MDChunker
-from rag.chunckings.pdf_chunker import PDFChunker
-from rag.chunckings.schema import DocumentChunk, PDFTriage
-from rag.chunckings.tabular_chunker import TabularChunker
-from rag.chunckings.txt_chunker import TXTChunker
+from rag.chunkings.code_chunker import CodeChunker
+from rag.chunkings.factory_chunker import FactoryChunker
+from rag.chunkings.md_chunker import MDChunker
+from rag.chunkings.pdf_chunker import PDFChunker
+from rag.chunkings.schema import DocumentChunk, PDFTriage
+from rag.chunkings.tabular_chunker import TabularChunker
+from rag.chunkings.txt_chunker import TXTChunker
 from rag.ingestions.loader import FileLoader, LoadedFile
 
 BUCKET_SAFE_ASSET_ID_RE = re.compile(r"^[a-z0-9-]+_[a-f0-9]{12}_\d{3}$")
@@ -312,7 +312,7 @@ def stub_vlm_client(monkeypatch):
         "Main takeaway: performance improves consistently across stages."
     )
     FakeAsyncOpenAI.next_side_effect = None
-    monkeypatch.setattr("rag.chunckings.base.AsyncOpenAI", FakeAsyncOpenAI)
+    monkeypatch.setattr("rag.chunkings.base.AsyncOpenAI", FakeAsyncOpenAI)
     return FakeAsyncOpenAI
 
 

@@ -13,7 +13,7 @@ from openai import (
 from tenacity import wait_none
 
 import rag.embeddings.document_embedder as embedder_mod
-from rag.chunckings.schema import DocumentChunk, DocumentMetadata
+from rag.chunkings.schema import DocumentChunk, DocumentMetadata
 from core.settings import settings
 from rag.embeddings.document_embedder import DocumentEmbedder
 from rag.embeddings.schema import EmbeddedChunk

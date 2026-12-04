@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from rag.chunckings.schema import DocumentChunk, DocumentMetadata
+from rag.chunkings.schema import DocumentChunk, DocumentMetadata
 from core.settings import settings
 from rag.embeddings.dedup import Deduplication, DedupResult
 from rag.embeddings.schema import EmbeddedChunk

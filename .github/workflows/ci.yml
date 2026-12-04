@@ -82,4 +82,4 @@ jobs:
       - name: Smoke test container imports
         run: |
           docker run --rm hybrid-agentic-ragr:ci \
-            python -c "from ingestions.loader import FileLoader; from chunckings.schema import DocumentChunk; print('Container is FINE.')"
+            python -c "from rag.ingestions.loader import FileLoader; from rag.chunkings.schema import DocumentChunk; print('Container is FINE.')"

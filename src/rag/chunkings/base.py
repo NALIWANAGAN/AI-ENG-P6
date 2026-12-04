@@ -22,7 +22,7 @@ from openai import (
 )
 from PIL import Image
 
-from rag.chunckings.schema import DocumentChunk
+from rag.chunkings.schema import DocumentChunk
 from rag.clients.openai_client import model_client
 from core.settings import settings
 

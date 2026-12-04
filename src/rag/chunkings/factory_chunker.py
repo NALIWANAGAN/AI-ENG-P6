@@ -4,13 +4,13 @@ from pathlib import Path
 import pymupdf
 from llama_index.embeddings.huggingface import HuggingFaceEmbedding
 
-from rag.chunckings.base import BaseChunker
-from rag.chunckings.code_chunker import CodeChunker, EXT_TO_LANG
-from rag.chunckings.md_chunker import MDChunker
-from rag.chunckings.pdf_chunker import PDFChunker
-from rag.chunckings.schema import DocumentChunk, PDFTriage
-from rag.chunckings.txt_chunker import TXTChunker
-from rag.chunckings.tabular_chunker import TabularChunker
+from rag.chunkings.base import BaseChunker
+from rag.chunkings.code_chunker import CodeChunker, EXT_TO_LANG
+from rag.chunkings.md_chunker import MDChunker
+from rag.chunkings.pdf_chunker import PDFChunker
+from rag.chunkings.schema import DocumentChunk, PDFTriage
+from rag.chunkings.txt_chunker import TXTChunker
+from rag.chunkings.tabular_chunker import TabularChunker
 from core.settings import settings
 from rag.ingestions.loader import LoadedFile
 

@@ -20,8 +20,8 @@ from openpyxl.chartsheet.chartsheet import Chartsheet
 from openpyxl.worksheet.worksheet import Worksheet
 from PIL import Image, UnidentifiedImageError
 
-from rag.chunckings.base import BaseChunker, ImageTask
-from rag.chunckings.schema import AssetMetadata, DocumentChunk, DocumentMetadata
+from rag.chunkings.base import BaseChunker, ImageTask
+from rag.chunkings.schema import AssetMetadata, DocumentChunk, DocumentMetadata
 
 logger = logging.getLogger(__name__)
 

@@ -6,8 +6,8 @@ from uuid import uuid4
 import pytest
 from llama_index.core.schema import NodeRelationship, RelatedNodeInfo, TextNode
 
-from rag.chunckings.base import BaseChunker
-from rag.chunckings.schema import DocumentChunk, DocumentMetadata
+from rag.chunkings.base import BaseChunker
+from rag.chunkings.schema import DocumentChunk, DocumentMetadata
 
 
 class ConcreteChunker(BaseChunker):

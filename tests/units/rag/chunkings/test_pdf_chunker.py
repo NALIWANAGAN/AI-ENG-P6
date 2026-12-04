@@ -23,9 +23,9 @@ from llama_index.core.schema import NodeRelationship, RelatedNodeInfo, TextNode
 from llama_index.node_parser.docling import DoclingNodeParser
 from pydantic import ValidationError
 
-from rag.chunckings.base import BaseChunker
-from rag.chunckings.pdf_chunker import PDFChunker
-from rag.chunckings.schema import AssetMetadata, DocumentChunk, DocumentMetadata
+from rag.chunkings.base import BaseChunker
+from rag.chunkings.pdf_chunker import PDFChunker
+from rag.chunkings.schema import AssetMetadata, DocumentChunk, DocumentMetadata
 
 
 @pytest.fixture

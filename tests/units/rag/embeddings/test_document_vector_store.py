@@ -8,7 +8,7 @@ from llama_index.vector_stores.qdrant import QdrantVectorStore
 from qdrant_client.http.models import PayloadSchemaType
 from tenacity import wait_none
 
-from rag.chunckings.schema import AssetMetadata, DocumentChunk, DocumentMetadata
+from rag.chunkings.schema import AssetMetadata, DocumentChunk, DocumentMetadata
 from core.settings import settings
 from rag.embeddings.document_vector_store import DocumentVectorStore
 from rag.embeddings.schema import EmbeddedChunk

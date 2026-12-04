@@ -11,9 +11,9 @@ from llama_index.core.ingestion import IngestionPipeline
 from llama_index.core.node_parser import CodeSplitter, SentenceSplitter
 from llama_index.core.schema import NodeRelationship, RelatedNodeInfo, TextNode
 
-from rag.chunckings.base import BaseChunker
-from rag.chunckings.code_chunker import CodeChunker, EXT_TO_LANG
-from rag.chunckings.schema import DocumentChunk
+from rag.chunkings.base import BaseChunker
+from rag.chunkings.code_chunker import CodeChunker, EXT_TO_LANG
+from rag.chunkings.schema import DocumentChunk
 
 
 class FakeTreeSitterParser:
@@ -52,7 +52,7 @@ class FakeErrorParser:
 @pytest.fixture
 def fake_get_parser(monkeypatch):
     mock = MagicMock(side_effect=lambda lang: FakeTreeSitterParser())
-    monkeypatch.setattr("rag.chunckings.code_chunker.get_parser", mock)
+    monkeypatch.setattr("rag.chunkings.code_chunker.get_parser", mock)
     return mock
 
 
@@ -310,7 +310,7 @@ def test_chunk_raises_file_not_found_for_missing_file(code_chunker, tmp_path):
 
 def test_chunk_propagates_get_parser_error(code_chunker, sample_py_file, monkeypatch):
     monkeypatch.setattr(
-        "rag.chunckings.code_chunker.get_parser",
+        "rag.chunkings.code_chunker.get_parser",
         MagicMock(side_effect=RuntimeError("grammar download failed")),
     )
     with pytest.raises(RuntimeError, match="grammar download failed"):
@@ -321,7 +321,7 @@ def test_chunk_raises_value_error_on_ast_parse_error(
     code_chunker, sample_py_file, monkeypatch
 ):
     monkeypatch.setattr(
-        "rag.chunckings.code_chunker.get_parser",
+        "rag.chunkings.code_chunker.get_parser",
         MagicMock(return_value=FakeErrorParser()),
     )
     with pytest.raises(ValueError, match="Could not parse code with language python"):

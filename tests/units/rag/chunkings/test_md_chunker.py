@@ -11,9 +11,9 @@ import tiktoken
 from llama_index.core.ingestion import IngestionPipeline
 from llama_index.core.schema import NodeRelationship, RelatedNodeInfo, TextNode
 
-from rag.chunckings.base import BaseChunker
-from rag.chunckings.md_chunker import MDChunker
-from rag.chunckings.schema import DocumentChunk
+from rag.chunkings.base import BaseChunker
+from rag.chunkings.md_chunker import MDChunker
+from rag.chunkings.schema import DocumentChunk
 
 
 @pytest.fixture

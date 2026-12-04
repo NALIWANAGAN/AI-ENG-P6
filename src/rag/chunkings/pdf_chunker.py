@@ -14,8 +14,8 @@ from llama_index.core.schema import BaseNode, Document as LIDocument, MetadataMo
 from llama_index.node_parser.docling import DoclingNodeParser
 from llama_index.readers.docling import DoclingReader
 
-from rag.chunckings.base import BaseChunker, ImageTask
-from rag.chunckings.schema import AssetMetadata, DocumentChunk, DocumentMetadata
+from rag.chunkings.base import BaseChunker, ImageTask
+from rag.chunkings.schema import AssetMetadata, DocumentChunk, DocumentMetadata
 
 _TABLE_LABELS = {DocItemLabel.TABLE.value}
 _IMAGE_LABELS = {DocItemLabel.PICTURE.value, DocItemLabel.CHART.value}

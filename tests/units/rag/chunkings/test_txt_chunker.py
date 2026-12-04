@@ -10,9 +10,9 @@ from llama_index.core.ingestion import IngestionPipeline
 from llama_index.core.node_parser import SemanticSplitterNodeParser, SentenceSplitter
 from llama_index.core.schema import NodeRelationship, RelatedNodeInfo, TextNode
 
-from rag.chunckings.base import BaseChunker
-from rag.chunckings.schema import DocumentChunk
-from rag.chunckings.txt_chunker import TXTChunker
+from rag.chunkings.base import BaseChunker
+from rag.chunkings.schema import DocumentChunk
+from rag.chunkings.txt_chunker import TXTChunker
 
 
 class OfflineSemanticEmbedding(BaseEmbedding):

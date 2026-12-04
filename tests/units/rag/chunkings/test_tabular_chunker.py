@@ -15,9 +15,9 @@ from openpyxl.chart import BarChart, Reference, ScatterChart, Series
 from openpyxl.drawing.image import Image as XLImage
 from PIL import Image, ImageDraw
 
-from rag.chunckings.base import BaseChunker
-from rag.chunckings.schema import DocumentChunk
-from rag.chunckings.tabular_chunker import TabularChunker
+from rag.chunkings.base import BaseChunker
+from rag.chunkings.schema import DocumentChunk
+from rag.chunkings.tabular_chunker import TabularChunker
 
 BUCKET_SAFE_ASSET_ID_RE = re.compile(r"^[a-z0-9-]+_[a-f0-9]{12}_\d{3}$")
 
@@ -65,7 +65,7 @@ def stub_vlm(monkeypatch: pytest.MonkeyPatch):
     FakeAsyncOpenAI.reply_text = (
         "Revenue dashboard screenshot showing Q1 pipeline growth across regions."
     )
-    monkeypatch.setattr("rag.chunckings.base.AsyncOpenAI", FakeAsyncOpenAI)
+    monkeypatch.setattr("rag.chunkings.base.AsyncOpenAI", FakeAsyncOpenAI)
     return FakeAsyncOpenAI
 
 
