@@ -12,10 +12,10 @@ from alembic import context
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src")))
 
 from core.settings import settings
-from database.postgres_base import Base
+from base.postgres_base import Base
 
 # Import all module models so Base.metadata is fully populated for autogenerate
-from rag.models import ingestion  # noqa: F401
+from rag.ingestion_pipeline import model  # noqa: F401
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
