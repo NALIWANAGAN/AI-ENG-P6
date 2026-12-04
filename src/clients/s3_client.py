@@ -1,15 +1,16 @@
 import logging
-from typing import Any
 
 import aioboto3
+from aiobotocore.client import AioBaseClient
+from aiobotocore.session import ClientCreatorContext
 from botocore.client import Config
 
 from core.settings import settings
 
 logger = logging.getLogger(__name__)
 
-_s3_client_ctx: Any = None
-_s3_client: Any = None
+_s3_client_ctx: ClientCreatorContext | None = None
+_s3_client: AioBaseClient | None = None
 
 
 async def init_s3_client() -> None:
@@ -20,7 +21,7 @@ async def init_s3_client() -> None:
         await close_s3_connection()
 
     session = aioboto3.Session()
-    ctx = session.client(
+    ctx: ClientCreatorContext = session.client(
         settings.S3_SERVICE_PROTOCOL,
         endpoint_url=settings.S3_ENDPOINT_URL or None,  # None/omitted for real AWS S3
         aws_access_key_id=(
@@ -38,7 +39,7 @@ async def init_s3_client() -> None:
         config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
     )
 
-    client = await ctx.__aenter__()
+    client: AioBaseClient = await ctx.__aenter__()
     _s3_client_ctx = ctx
     _s3_client = client
 
@@ -60,6 +61,6 @@ async def close_s3_connection() -> None:
         await ctx.__aexit__(None, None, None)
 
 
-def s3_client() -> Any:
+def s3_client() -> AioBaseClient | None:
     """Return the active singleton async S3 client."""
     return _s3_client
