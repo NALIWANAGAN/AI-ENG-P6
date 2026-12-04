@@ -10,7 +10,7 @@ from tenacity import (
     stop_after_attempt,
     wait_exponential,
 )
-from rag.clients.qdrant_client import qdrant_client
+from clients.qdrant_client import qdrant_client
 
 import logging
 logger = logging.getLogger(__name__)

@@ -14,7 +14,7 @@ from urllib.parse import unquote, urlparse
 from pydantic import BaseModel
 from qdrant_client.http.models import FieldCondition, Filter, MatchValue
 
-from rag.clients.qdrant_client import qdrant_client
+from clients.qdrant_client import qdrant_client
 from core.settings import settings
 from rag.embeddings.schema import EmbeddedChunk
 

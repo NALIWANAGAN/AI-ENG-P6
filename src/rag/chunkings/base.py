@@ -23,7 +23,7 @@ from openai import (
 from PIL import Image
 
 from rag.chunkings.schema import DocumentChunk
-from rag.clients.openai_client import model_client
+from clients.openai_client import model_client
 from core.settings import settings
 
 MODEL_CLIENT_ERROR = (

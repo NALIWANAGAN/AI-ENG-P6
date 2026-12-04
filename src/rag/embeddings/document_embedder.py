@@ -1,7 +1,7 @@
 from openai import APIConnectionError, APITimeoutError, RateLimitError
 
 from core.settings import settings
-from rag.clients.embedder_client import embedder_model
+from clients.embedder_client import embedder_model
 from rag.embeddings.schema import EmbeddedChunk
 from tenacity import retry, retry_if_exception_type, wait_random_exponential, stop_after_attempt
 from rag.chunkings.schema import DocumentChunk
