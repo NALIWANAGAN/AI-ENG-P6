@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, BackgroundTasks
 from rag.ingestion_pipeline.schema import (
     UploadUrlResponse, UploadUrlRequest,
     DocumentResponse, ConfirmUploadRequest
@@ -41,6 +41,17 @@ async def bulk_generate_upload_urls(
 )
 async def bulk_confirm_uploads(
     request: list[ConfirmUploadRequest],
+    background_task: BackgroundTasks,
     service: IngestionPipelineService = Depends()
 ):
-    return await service.bulk_confirm_uploads(uplodas=request)
+    confirmed = await service.bulk_confirm_uploads(uploads=request)
+
+    if len(confirmed) < 1:
+        return []
+    
+    background_task.add_task(
+        service.run_ingestion_pipeline,
+        documents=confirmed
+    )
+    
+    return confirmed

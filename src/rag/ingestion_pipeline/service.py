@@ -1,25 +1,46 @@
+import asyncio
 from datetime import datetime, timezone
 import logging
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import Depends, HTTPException
 from sqlalchemy.exc import IntegrityError
 
 from core.settings import settings
 from database.s3_service import S3StorageService
-from rag.embeddings.dedup import Deduplication
+from rag.chunkings.factory_chunker import FactoryChunker
+from rag.chunkings.schema import PDFTriage
+from rag.embeddings.dedup import DedupResult, Deduplication
+from rag.embeddings.document_embedder import DocumentEmbedder
+from rag.embeddings.document_vector_store import DocumentVectorStore
+from rag.ingestion_pipeline.model import IngestionStatus
 from rag.ingestion_pipeline.repository import IngestionRepository
 from rag.ingestion_pipeline.schema import (
+    ChunkBreakdown,
     ConfirmUploadRequest,
     DocumentResponse,
+    IngestedDocumentResponse,
+    IngestionDocumentResult,
+    IngestionResponse,
     UploadUrlRequest,
     UploadUrlResponse,
 )
+from rag.ingestions.loader import FileLoader
 
 logger = logging.getLogger(__name__)
 
 MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024
+
+_chunker_singleton: FactoryChunker | None = None
+
+
+def _get_factory_chunker() -> FactoryChunker:
+    """Lazily initialize FactoryChunker once so heavy models aren't reloaded per request."""
+    global _chunker_singleton
+    if _chunker_singleton is None:
+        _chunker_singleton = FactoryChunker()
+    return _chunker_singleton
 
 
 class IngestionPipelineService:
@@ -31,6 +52,25 @@ class IngestionPipelineService:
         self.db = ingestion_repo.db
         self.s3 = S3StorageService()
         self.dedup = Deduplication()
+        self.loader = FileLoader()
+        self._chunker: FactoryChunker | None = None
+        self.embedder = DocumentEmbedder()
+        self._vector_store: DocumentVectorStore | None = None
+
+
+    @property
+    def chunker(self) -> FactoryChunker:
+        if self._chunker is None:
+            self._chunker = _get_factory_chunker()
+        return self._chunker
+
+
+    @property
+    def vector_store(self) -> DocumentVectorStore:
+        if self._vector_store is None:
+            self._vector_store = DocumentVectorStore(vector_name="dense")
+        return self._vector_store
+
 
     # =============================================================================
     # BULK GENERATE UPLOAD SIGNED URLs
@@ -90,6 +130,7 @@ class IngestionPipelineService:
 
         return results
 
+
     # =============================================================================
     # BULK CONFIRM UPLOADED DOCUMENTS
     # =============================================================================
@@ -146,7 +187,253 @@ class IngestionPipelineService:
         return [DocumentResponse.model_validate(doc) for doc in created_docs]
 
     # =============================================================================
+    # INGESTION WORKER (as background task)
+    # =============================================================================
+    async def run_ingestion_pipeline(
+        self, documents: list[DocumentResponse]
+    ) -> IngestionResponse:
+        """
+        Run ingestion pipeline as background tasks.
+        Call Factory chunker to route the document to its correct chunker.
+        Hash file content and call Deduplication pipeline to check file duplication against ingested documents.
+        Call Embedding service to store chunks in vector store.
+        Save changes in the Postgres.
+        """
+        collection_name = self.vector_store.collection_name
+        results: list[IngestionDocumentResult] = []
+        succeeded = 0
+        skipped_duplicates = 0
+        failed = 0
+
+        for doc in documents:
+            content_hash = ""
+            pdf_triage: PDFTriage | None = None
+            chunking_strategy: str | None = None
+
+            try:
+                target = (
+                    await self.s3.generate_download_url(object_key=doc.storage_key)
+                    if doc.storage_key
+                    else doc.source
+                )
+                with self.loader.load(target) as loaded_files:
+                    for file in loaded_files:
+                        file.source = doc.source
+                        content_hash = file.content_hash
+
+                        # update document status early
+                        logger.info("Document status update to CHUNKING")
+                        await self._update_document_status(
+                            id=doc.id,
+                            status=IngestionStatus.CHUNKING,
+                        )
+
+                        if doc.file_type == "pdf":
+                            pdf_triage = self.chunker.pdf_triage(file.local_path)
+                        chunking_strategy = self._resolve_chunking_strategy(
+                            doc.file_type, pdf_triage
+                        )
+
+                        # Call factory chunker to route the document to its correct chunker.
+                        chunks = await asyncio.to_thread(
+                            self.chunker.factory_chunker,
+                            document_id=doc.id,
+                            loaded=file,
+                        )
+
+                        logger.info("Document status update to EMBEDDING")
+                        await self._update_document_status(
+                            id=doc.id,
+                            status=IngestionStatus.EMBEDDING,
+                        )
+
+                        # Embed the document chunks
+                        embedded_chunks = await self.embedder(chunks)
+
+                        # Compare check the exact SHA 256 against vector stored file
+                        run_deduplication = await self.dedup.deduplicate(
+                            source=file.source,
+                            content_hash=file.content_hash,
+                            embedded_chunks=embedded_chunks,
+                        )
+
+                        if run_deduplication.is_duplicate:
+                            logger.warning(
+                                "Duplicate found. Skipping the vector upsert for: %s",
+                                doc.filename,
+                            )
+                            reason = (
+                                f"Duplicate ({run_deduplication.match_type}, "
+                                f"{run_deduplication.score}%) of {run_deduplication.existing_document_id}"
+                            )
+                            ingested = await self._save_ingested_document(
+                                doc_id=doc.id,
+                                status=IngestionStatus.FAILED,
+                                collection_name=collection_name,
+                                content_hash=content_hash,
+                                chunking_strategy=chunking_strategy,
+                                pdf_triage=pdf_triage,
+                                chunk_count=0,
+                                error_message=reason,
+                            )
+                            skipped_duplicates += 1
+                            results.append(
+                                IngestionDocumentResult(
+                                    document=doc.model_copy(
+                                        update={"status": IngestionStatus.FAILED}
+                                    ),
+                                    ingested_document=IngestedDocumentResponse.model_validate(
+                                        ingested
+                                    ),
+                                    dedup=run_deduplication,
+                                )
+                            )
+                            continue
+
+                        # save in vector storage
+                        logger.info("Document status update to INDEXING")
+                        await self._update_document_status(
+                            id=doc.id,
+                            status=IngestionStatus.INDEXING,
+                        )
+                        await self.vector_store.upsert(embedded_chunks)
+
+                        # save in postgres
+                        ingested = await self._save_ingested_document(
+                            doc_id=doc.id,
+                            status=IngestionStatus.COMPLETED,
+                            collection_name=collection_name,
+                            content_hash=content_hash,
+                            chunking_strategy=chunking_strategy,
+                            pdf_triage=pdf_triage,
+                            chunk_count=len(embedded_chunks),
+                            ingested_at=datetime.now(timezone.utc),
+                        )
+
+                        breakdown = ChunkBreakdown(
+                            total=len(chunks),
+                            text=sum(1 for c in chunks if c.type == "text"),
+                            table=sum(1 for c in chunks if c.type == "table"),
+                            image=sum(1 for c in chunks if c.type == "image"),
+                            code=sum(1 for c in chunks if c.type == "code"),
+                            embedded=len(embedded_chunks),
+                        )
+                        succeeded += 1
+                        results.append(
+                            IngestionDocumentResult(
+                                document=doc.model_copy(
+                                    update={"status": IngestionStatus.COMPLETED}
+                                ),
+                                ingested_document=IngestedDocumentResponse.model_validate(
+                                    ingested
+                                ),
+                                dedup=run_deduplication,
+                                chunks=breakdown,
+                            )
+                        )
+
+            except Exception as exc:
+                logger.exception("Ingestion failed for document %s (%s)", doc.id, doc.filename)
+                failed += 1
+                ingested_resp: IngestedDocumentResponse | None = None
+                try:
+                    if content_hash:
+                        ingested = await self._save_ingested_document(
+                            doc_id=doc.id,
+                            status=IngestionStatus.FAILED,
+                            collection_name=collection_name,
+                            content_hash=content_hash,
+                            chunking_strategy=chunking_strategy,
+                            pdf_triage=pdf_triage,
+                            error_message=str(exc),
+                        )
+                        ingested_resp = IngestedDocumentResponse.model_validate(ingested)
+                    else:
+                        await self._update_document_status(
+                            id=doc.id,
+                            status=IngestionStatus.FAILED,
+                        )
+                except Exception:
+                    logger.exception("Failed to record FAILED status for document %s", doc.id)
+
+                results.append(
+                    IngestionDocumentResult(
+                        document=doc.model_copy(update={"status": IngestionStatus.FAILED}),
+                        ingested_document=ingested_resp,
+                        dedup=DedupResult(is_duplicate=False, content_hash=content_hash or None),
+                    )
+                )
+
+        return IngestionResponse(
+            collection_name=collection_name,
+            total_files=len(documents),
+            succeeded=succeeded,
+            skipped_duplicates=skipped_duplicates,
+            failed=failed,
+            results=results,
+        )
+
+
+    # =============================================================================
     # HELPER METHODS
     # =============================================================================
     def _generate_obj_key(self, filename: str, time_series: str) -> str:
         return f"rag/document/{time_series}/{Path(filename).name}"
+
+    def _resolve_chunking_strategy(
+        self, file_type: str, pdf_triage: PDFTriage | None
+    ) -> str:
+        if file_type == "pdf" and pdf_triage is not None:
+            return pdf_triage.value
+        return file_type
+
+
+    async def _update_document_status(self, id: UUID, status: IngestionStatus) -> None:
+        try:
+            updated = await self.ingestion_repo.update_document_status(
+                id=id,
+                new_status=status,
+            )
+            await self.db.commit()
+            if not updated:
+                logger.warning("Document status unchanged or record not found: %s", id)
+        except Exception:
+            await self.db.rollback()
+            logger.exception("Failed to update document status for %s.", id)
+            raise
+
+
+    async def _save_ingested_document(
+        self,
+        *,
+        doc_id: UUID,
+        status: IngestionStatus,
+        collection_name: str,
+        content_hash: str,
+        chunking_strategy: str | None = None,
+        pdf_triage: PDFTriage | None = None,
+        chunk_count: int | None = None,
+        error_message: str | None = None,
+        ingested_at: datetime | None = None,
+    ):
+        try:
+            ingested = await self.ingestion_repo.create_ingested_document(
+                {
+                    "document_id": doc_id,
+                    "collection_name": collection_name,
+                    "content_hash": content_hash,
+                    "chunking_strategy": chunking_strategy,
+                    "pdf_triage": pdf_triage,
+                    "embedding_model": self.embedder.model_name,
+                    "chunk_count": chunk_count,
+                    "error_message": error_message,
+                    "ingested_at": ingested_at,
+                }
+            )
+            await self.ingestion_repo.update_document_status(id=doc_id, new_status=status)
+            await self.db.commit()
+            return ingested
+        except Exception:
+            await self.db.rollback()
+            logger.exception("Failed to persist ingested document record for %s.", doc_id)
+            raise

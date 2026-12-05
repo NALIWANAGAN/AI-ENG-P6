@@ -48,8 +48,11 @@ class DocumentVectorStore:
         if chunk.asset_metadata is not None:
             metadata["asset_metadata"] = chunk.asset_metadata.model_dump(mode="json")
         
-        # Map chunk links to LlamaIndex native relationships
-        relationships = {}
+        # Map chunk links to LlamaIndex native relationships.
+        # SOURCE sets TextNode.ref_doc_id so QdrantVectorStore preserves top-level `document_id`.
+        relationships = {
+            NodeRelationship.SOURCE: RelatedNodeInfo(node_id=str(chunk.document_id)),
+        }
         if chunk.metadata.parent_id:
             relationships[NodeRelationship.PARENT] = RelatedNodeInfo(node_id=str(chunk.metadata.parent_id))
         if chunk.metadata.prev_id:

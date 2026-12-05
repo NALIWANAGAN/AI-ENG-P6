@@ -338,6 +338,7 @@ def test_factory_init_wires_chunkers_and_never_enables_local_vlm(factory: Factor
     assert isinstance(factory.docling_image_table, PDFChunker)
     assert isinstance(factory.docling_image_only, PDFChunker)
     assert isinstance(factory.docling_table_only, PDFChunker)
+    assert isinstance(factory.docling_layout_only, PDFChunker)
     assert isinstance(factory.md_chunker, MDChunker)
     assert isinstance(factory.txt_chunker, TXTChunker)
     assert isinstance(factory.code_chunker, CodeChunker)
@@ -349,6 +350,7 @@ def test_factory_init_wires_chunkers_and_never_enables_local_vlm(factory: Factor
         "docling_image_table": (True, True, True),
         "docling_image_only": (True, False, True),
         "docling_table_only": (False, True, False),
+        "docling_layout_only": (False, False, False),
     }
     for attr_name, (do_ocr, do_tbl, gen_imgs) in expected_opts.items():
         chunker: PDFChunker = getattr(factory, attr_name)
@@ -507,6 +509,54 @@ def test_factory_chunks_simple_text_pdf_via_fast_md_route(
     assert any("Hybrid Retrieval Architecture" in (c.content or "") for c in chunks)
     assert_doubly_linked(chunks)
     # Fast PDF route must never instantiate or call VLM
+    assert stub_vlm_client.instances == []
+
+
+def test_factory_routes_multicolumn_text_pdf_to_docling_layout_only(
+    factory: FactoryChunker, tmp_path: Path, stub_vlm_client, monkeypatch
+):
+    one_col_pdf = make_text_only_pdf(tmp_path / "one_col.pdf")
+    two_col_pdf = tmp_path / "two_col.pdf"
+    doc = pymupdf.open()
+    page = doc.new_page(width=612, height=792)
+    # Left column
+    page.insert_textbox(
+        pymupdf.Rect(50, 100, 285, 400),
+        "1 Introduction to Column Segmentation\n\n"
+        "Multi-column layouts require layout-aware reading order so paragraphs stay under "
+        "their proper section heading without leaking across adjacent columns.",
+        fontsize=11,
+    )
+    # Right column (side-by-side)
+    page.insert_textbox(
+        pymupdf.Rect(320, 100, 560, 400),
+        "2 Retrieval Architecture\n\n"
+        "Hybrid retrieval combines lexical matching and dense vector search using "
+        "reciprocal rank fusion to improve recall across heterogeneous documents.",
+        fontsize=11,
+    )
+    doc.save(two_col_pdf)
+    doc.close()
+
+    assert factory.is_multi_column_pdf(one_col_pdf) is False
+    assert factory.is_multi_column_pdf(two_col_pdf) is True
+    assert factory.pdf_triage(two_col_pdf) == PDFTriage.FAST_CHUNKING
+
+    # MDChunker must NOT be called for multi-column PDFs
+    monkeypatch.setattr(
+        factory.md_chunker,
+        "chunk",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("MDChunker should not handle multi-column PDFs")
+        ),
+    )
+
+    chunks = load_and_chunk(factory, two_col_pdf)
+
+    assert len(chunks) >= 1
+    assert all(isinstance(c, DocumentChunk) for c in chunks)
+    assert all(c.metadata.source == str(two_col_pdf) for c in chunks)
+    assert any("Hybrid retrieval" in (c.content or "") for c in chunks)
     assert stub_vlm_client.instances == []
 
 

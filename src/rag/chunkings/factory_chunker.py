@@ -55,6 +55,13 @@ class FactoryChunker:
             max_tokens=max_tokens,
             merge_peers=merge_peers,
         )
+        self.docling_layout_only = PDFChunker(
+            do_ocr=False,
+            do_tbl_structure=False,
+            generate_picture_images=False,
+            max_tokens=max_tokens,
+            merge_peers=merge_peers,
+        )
         self.md_chunker = MDChunker()
         self.txt_chunker = TXTChunker(
             semantic_chunker=HuggingFaceEmbedding(
@@ -113,6 +120,44 @@ class FactoryChunker:
         return PDFTriage.FAST_CHUNKING
 
 
+    def is_multi_column_pdf(self, file: Path | str) -> bool:
+        """Detect side-by-side body text columns so multi-column PDFs use Docling layout parsing."""
+        with pymupdf.open(file) as doc:
+            for page in doc:
+                page_w = page.rect.width
+                page_h = page.rect.height
+                if page_w <= 0 or page_h <= 0:
+                    continue
+
+                narrow_body_blocks: list[tuple[float, float, float, float]] = []
+                for x0, y0, x1, y1, text, _block_no, block_type in page.get_text("blocks"):
+                    if block_type != 0:
+                        continue
+                    cleaned = text.strip()
+                    if len(cleaned) < 40:
+                        continue
+                    # Ignore top/bottom header & footer bands
+                    y_mid = (y0 + y1) / 2.0
+                    if y_mid < page_h * 0.08 or y_mid > page_h * 0.92:
+                        continue
+                    # Only consider column-width blocks (not full-width single-column paragraphs)
+                    if (x1 - x0) > page_w * 0.58:
+                        continue
+                    narrow_body_blocks.append((x0, y0, x1, y1))
+
+                # Check if any two narrow body blocks sit side-by-side (horizontally separated, vertically overlapping)
+                for i in range(len(narrow_body_blocks)):
+                    ax0, ay0, ax1, ay1 = narrow_body_blocks[i]
+                    for j in range(i + 1, len(narrow_body_blocks)):
+                        bx0, by0, bx1, by1 = narrow_body_blocks[j]
+                        x_gap = max(bx0 - ax1, ax0 - bx1)
+                        y_overlap = min(ay1, by1) - max(ay0, by0)
+                        if x_gap >= 8.0 and y_overlap >= 10.0:
+                            logger.info("Detected multi-column layout in PDF: %s", file)
+                            return True
+        return False
+
+
     def factory_chunker(
         self,
         document_id: UUID,
@@ -135,9 +180,14 @@ class FactoryChunker:
                 logger.info("Routing '%s' -> docling_table_only", loaded.source)
                 selected = self.docling_table_only
             else:
-                # simple PDF (no image/table): convert PDF -> MD via MDChunker
-                logger.info("Routing '%s' -> md_chunker (fast PDF -> MD)", loaded.source)
-                selected = self.md_chunker
+                if self.is_multi_column_pdf(loaded.local_path):
+                    # Multi-column text PDF: use Docling layout parser to preserve column reading order & hierarchy
+                    logger.info("Routing '%s' -> docling_layout_only (multi-column PDF)", loaded.source)
+                    selected = self.docling_layout_only
+                else:
+                    # simple 1-column PDF (no image/table): convert PDF -> MD via MDChunker
+                    logger.info("Routing '%s' -> md_chunker (fast PDF -> MD)", loaded.source)
+                    selected = self.md_chunker
         elif file_type in MD_EXTENSIONS:
             logger.info("Routing '%s' -> md_chunker", loaded.source)
             selected = self.md_chunker

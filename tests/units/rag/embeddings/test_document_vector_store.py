@@ -122,7 +122,11 @@ def test_to_node_minimal_text_chunk(vector_store_wrapper: DocumentVectorStore) -
     assert node.metadata["document_id"] == str(emb.chunk.document_id)
     assert node.metadata["embed_text"] == "Header\nBody content"
     assert "asset_metadata" not in node.metadata
-    assert node.relationships == {}
+    assert node.ref_doc_id == str(emb.chunk.document_id)
+    assert set(node.relationships.keys()) == {NodeRelationship.SOURCE}
+    assert node.relationships[NodeRelationship.SOURCE].node_id == str(
+        emb.chunk.document_id
+    )
 
 
 def test_to_node_maps_asset_metadata_and_relationships(

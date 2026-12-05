@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     
     EMBEDDING_MODEL_PROVIDER_URL: str = "https://openrouter.ai/api/v1"
     EMBEDDING_MODEL_API_KEY: SecretStr | None = SecretStr("provide_a_value")
-    EMBEDDING_MODEL_NAME: str = "qwen/qwen3-embedding-8b:free"
+    EMBEDDING_MODEL_NAME: str = "qwen/qwen3-embedding-8b"
     
     DUCKDB_NAME: str = "tabular_store.duckdb"
     

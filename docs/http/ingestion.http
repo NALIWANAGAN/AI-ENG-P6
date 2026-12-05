@@ -1,0 +1,95 @@
+@baseUrl = http://127.0.0.1:8080
+
+### =========================================================================
+### STEP 1: Generate Signed S3 Upload URLs (Markdown — ready to run with README.md)
+### Click "Send Request" here first, then run Step 2, then Step 3.
+### =========================================================================
+# @name generateUrls
+POST {{baseUrl}}/api/signed-upload-urls
+Content-Type: application/json
+
+[
+  {
+    "filename": "schema_aware_chunking_test_data.xlsx",
+    "contentType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "expiresIn": 3600
+  }
+]
+
+### Capture fields from Step 1 response (camelCase via BaseSchema)
+@uploadUrl = {{generateUrls.response.body.$.0.uploadUrl}}
+@source = {{generateUrls.response.body.$.0.source}}
+@filename = {{generateUrls.response.body.$.0.filename}}
+@fileType = {{generateUrls.response.body.$.0.fileType}}
+@mimeType = {{generateUrls.response.body.$.0.mimeType}}
+@storageKey = {{generateUrls.response.body.$.0.storageKey}}
+@expiresIn = {{generateUrls.response.body.$.0.expiresIn}}
+
+
+### =========================================================================
+### STEP 2: Upload actual file bytes directly to S3 / MinIO using the signed URL
+### Content-Type MUST match the contentType requested in Step 1.
+### =========================================================================
+PUT {{uploadUrl}}
+Content-Type: {{mimeType}}
+
+< ../../../documents/schema_aware_chunking_test_data.xlsx
+
+
+### =========================================================================
+### STEP 3: Confirm uploaded file & trigger background ingestion pipeline
+### =========================================================================
+POST {{baseUrl}}/api/confirm-uploads
+Content-Type: application/json
+
+[
+  {
+    "source": "{{source}}",
+    "filename": "{{filename}}",
+    "fileType": "{{fileType}}",
+    "mimeType": "{{mimeType}}",
+    "storageKey": "{{storageKey}}",
+    "expiresIn": {{expiresIn}}
+  }
+]
+
+
+### =========================================================================
+### EXTRA: Multi-file signed URL request (PDF + CSV + Python)
+### Replace `< ../../path/to/file` in your PUT requests to upload each file.
+### =========================================================================
+# @name generateBulkUrls
+POST {{baseUrl}}/api/signed-upload-urls
+Content-Type: application/json
+
+[
+  {
+    "filename": "sample.pdf",
+    "contentType": "application/pdf",
+    "expiresIn": 3600
+  },
+  {
+    "filename": "metrics.csv",
+    "contentType": "text/csv",
+    "expiresIn": 3600
+  },
+  {
+    "filename": "main.py",
+    "contentType": "text/x-python",
+    "expiresIn": 3600
+  }
+]
+
+
+### =========================================================================
+### NEGATIVE TEST: Invalid MIME type (expected: 422 Unprocessable Entity)
+### =========================================================================
+POST {{baseUrl}}/api/signed-upload-urls
+Content-Type: application/json
+
+[
+  {
+    "filename": "archive.zip",
+    "contentType": "application/zip"
+  }
+]
