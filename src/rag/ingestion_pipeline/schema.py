@@ -91,18 +91,23 @@ class UploadUrlRequest(BaseSchema):
 
 
 class ConfirmUploadRequest(BaseSchema):
-    document_id: UUID = Field(description="Unique identifier of file name.")
-    object_key: str = Field(description="S3 file object key.")
-    filename: str = Field(description="Actual file name.")
-    expires_in: int = Field(description="File expiration in seconds.")
+    source: str = Field(max_length=500, description="Document source URI (e.g. s3://bucket/key).")
+    filename: str = Field(min_length=1, max_length=255, description="Actual file name.")
+    file_type: str = Field(min_length=1, max_length=32, description="File extension without leading dot.")
+    mime_type: str = Field(min_length=1, max_length=128, description="Validated MIME type.")
+    storage_key: str = Field(min_length=1, max_length=512, description="S3 file object key.")
+    expires_in: int = Field(description="Signed URL expiration in seconds.")
 
         
 # =====================================================================
 # Response Schemas
 # =====================================================================
 class UploadUrlResponse(BaseSchema):
+    source: str
     filename: str
-    document_id: UUID
+    file_type: str
+    mime_type: str
+    time_series: str
     storage_bucket: str
     storage_key: str
     upload_url: str
@@ -161,27 +166,34 @@ class ChunkBreakdown(BaseSchema):
 
 
 class DocumentResponse(BaseSchema):
-    """Maps 1:1 to `ingestion.documents` ORM model (also usable for GET /documents/{id})."""
+    """Maps 1:1 to `ingestion.documents` ORM model."""
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    collection_name: str
     source: str
     filename: str
     file_type: str
     mime_type: str | None = None
     file_size_bytes: int | None = None
-    content_hash: str
     storage_key: str | None = None
+    status: IngestionStatus
+    created_at: datetime
+    updated_at: datetime
+
+
+class IngestedDocumentResponse(BaseSchema):
+    """Maps 1:1 to `ingestion.ingested_documents` ORM model."""
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    document_id: UUID
+    collection_name: str
+    content_hash: str
     chunking_strategy: str | None = None
     pdf_triage: PDFTriage | None = None
     embedding_model: str | None = None
-    chunk_count: int = 0
-    status: IngestionStatus
+    chunk_count: int | None = None
     error_message: str | None = None
-    version: int = 1
-    is_active: bool = True
-    duplicate_of_id: UUID | None = None
     ingested_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
@@ -190,6 +202,7 @@ class DocumentResponse(BaseSchema):
 class IngestionDocumentResult(BaseSchema):
     """Per-file outcome returned by `IngestionPipeline`."""
     document: DocumentResponse
+    ingested_document: IngestedDocumentResponse | None = None
     dedup: DedupResult
     chunks: ChunkBreakdown = Field(default_factory=ChunkBreakdown)
     assets: list[ChunkAssetResponse] = Field(default_factory=list)

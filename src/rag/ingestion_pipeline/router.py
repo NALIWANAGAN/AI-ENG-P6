@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends
 from rag.ingestion_pipeline.schema import (
-    UploadUrlResponse, UploadUrlRequest
+    UploadUrlResponse, UploadUrlRequest,
+    DocumentResponse, ConfirmUploadRequest
 )
 from rag.ingestion_pipeline.service import IngestionPipelineService
 
@@ -27,4 +28,19 @@ async def bulk_generate_upload_urls(
     request: list[UploadUrlRequest],
     service: IngestionPipelineService = Depends()
 ):
-    return service.bulk_generate_upload_urls(uploads=request)
+    return await service.bulk_generate_upload_urls(uploads=request)
+
+
+@router.post(
+    "/confirm-uploads",
+    response_model=list[DocumentResponse],
+    status_code=201,
+    description=(
+        "Confirm uploaded files in S3 and persist Document records in Postgres."
+    ),
+)
+async def bulk_confirm_uploads(
+    request: list[ConfirmUploadRequest],
+    service: IngestionPipelineService = Depends()
+):
+    return await service.bulk_confirm_uploads(uplodas=request)

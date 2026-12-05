@@ -5,11 +5,9 @@ from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
-    Boolean,
     DateTime,
     Enum as SAEnum,
     ForeignKey,
-    Index,
     Integer,
     String,
     Text,
@@ -42,52 +40,18 @@ class AssetType(str, Enum):
 
 
 class Document(TimestampMixin, Base):
-    """Ingested document metadata and pipeline provenance (chunks live in Qdrant)."""
+    """User-facing uploaded document model."""
 
     __tablename__ = "documents"
-    __table_args__ = (
-        Index(
-            "ix_documents_active_content_hash",
-            "content_hash",
-            postgresql_where=text("is_active = true"),
-        ),
-        Index("ix_documents_collection_status", "collection_name", "status"),
-        {"schema": INGESTION_SCHEMA},
-    )
+    __table_args__ = {"schema": INGESTION_SCHEMA}
 
-    # Canonical document UUID shared with Qdrant payload["document_id"]
     id: Mapped[uuid_pk]
-
-    collection_name: Mapped[str] = mapped_column(String(255), nullable=False)
-
-    # Source & file metadata
     source: Mapped[str] = mapped_column(String(500), nullable=False)
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
-    file_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)  # pdf, md, txt, xlsx, csv, py...
+    file_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     mime_type: Mapped[str | None] = mapped_column(String(128))
     file_size_bytes: Mapped[int | None] = mapped_column(BigInteger)
-    content_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)  # SHA-256
-    storage_key: Mapped[str | None] = mapped_column(String(512), unique=True)  # S3 key for raw document
-
-    # Chunking & embedding provenance (1 row per file — lightweight)
-    chunking_strategy: Mapped[str | None] = mapped_column(String(64), index=True)
-    pdf_triage: Mapped[PDFTriage | None] = mapped_column(
-        SAEnum(
-            PDFTriage,
-            name="pdf_triage_enum",
-            schema=INGESTION_SCHEMA,
-            values_callable=lambda e: [m.value for m in e],
-        ),
-    )
-    embedding_model: Mapped[str | None] = mapped_column(String(128))
-    chunk_count: Mapped[int] = mapped_column(
-        Integer,
-        default=0,
-        server_default=text("0"),
-        nullable=False,
-    )
-
-    # Lifecycle, versioning & dedup tracking
+    storage_key: Mapped[str | None] = mapped_column(String(512), unique=True)
     status: Mapped[IngestionStatus] = mapped_column(
         SAEnum(
             IngestionStatus,
@@ -99,17 +63,13 @@ class Document(TimestampMixin, Base):
         nullable=False,
         index=True,
     )
-    error_message: Mapped[str | None] = mapped_column(Text)
-    version: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"), nullable=False)
-    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"), nullable=False)
-    duplicate_of_id: Mapped[UUID | None] = mapped_column(
-        PGUUID(as_uuid=True),
-        ForeignKey(f"{INGESTION_SCHEMA}.documents.id", ondelete="SET NULL"),
-        index=True,
-    )
-    ingested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     # Relationships
+    ingested_documents: Mapped[list["IngestedDocument"]] = relationship(
+        back_populates="document",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
     assets: Mapped[list["ChunkAsset"]] = relationship(
         back_populates="document",
         cascade="all, delete-orphan",
@@ -120,6 +80,39 @@ class Document(TimestampMixin, Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+
+
+class IngestedDocument(TimestampMixin, Base):
+    """Internal ingestion tracking model."""
+
+    __tablename__ = "ingested_documents"
+    __table_args__ = {"schema": INGESTION_SCHEMA}
+
+    id: Mapped[uuid_pk]
+    document_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey(f"{INGESTION_SCHEMA}.documents.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    collection_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    chunking_strategy: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    pdf_triage: Mapped[PDFTriage | None] = mapped_column(
+        SAEnum(
+            PDFTriage,
+            name="pdf_triage_enum",
+            schema=INGESTION_SCHEMA,
+            values_callable=lambda e: [m.value for m in e],
+        ),
+        nullable=True,
+    )
+    embedding_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    chunk_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ingested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    document: Mapped["Document"] = relationship(back_populates="ingested_documents")
 
 
 class ChunkAsset(TimestampMixin, Base):
