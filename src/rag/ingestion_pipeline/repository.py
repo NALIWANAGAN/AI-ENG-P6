@@ -5,7 +5,13 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.db_session import get_async_db
-from rag.ingestion_pipeline.model import Document, IngestedDocument, IngestionStatus
+from rag.ingestion_pipeline.model import (
+    AssetType,
+    ChunkAsset,
+    Document,
+    IngestedDocument,
+    IngestionStatus,
+)
 
 
 class IngestionRepository:
@@ -48,6 +54,35 @@ class IngestionRepository:
         self.db.add(ingested)
         await self.db.flush()
         return ingested
+
+
+    async def create_chunk_assets(self, assets: list[dict]) -> list[ChunkAsset]:
+        if not assets:
+            return []
+
+        rows = [
+            ChunkAsset(
+                document_id=asset["document_id"],
+                chunk_id=asset["chunk_id"],
+                asset_id=asset["asset_id"],
+                asset_type=asset.get("asset_type", AssetType.IMAGE),
+                storage_bucket=asset["storage_bucket"],
+                storage_key=asset["storage_key"],
+                mime_type=asset.get("mime_type", "image/png"),
+                file_size_bytes=asset.get("file_size_bytes"),
+                width=asset.get("width"),
+                height=asset.get("height"),
+                page=asset.get("page"),
+                bbox=asset.get("bbox"),
+                vlm_description=asset.get("vlm_description"),
+                vlm_model=asset.get("vlm_model"),
+            )
+            for asset in assets
+        ]
+
+        self.db.add_all(rows)
+        await self.db.flush()
+        return rows
 
 
     async def update_document_status(self, id: UUID, new_status: IngestionStatus) -> bool:

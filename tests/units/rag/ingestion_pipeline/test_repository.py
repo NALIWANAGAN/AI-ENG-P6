@@ -1,9 +1,10 @@
 from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
 
 import pytest
 from sqlalchemy.exc import IntegrityError
 
-from rag.ingestion_pipeline.model import Document
+from rag.ingestion_pipeline.model import AssetType, ChunkAsset, Document
 from rag.ingestion_pipeline.repository import IngestionRepository
 
 
@@ -106,3 +107,65 @@ class TestCreateDocuments:
         mock_db.flush.assert_awaited_once()
         mock_db.commit.assert_not_awaited()
         mock_db.rollback.assert_not_awaited()
+
+
+# =======================================================
+# IngestionRepository.create_chunk_assets
+# =======================================================
+
+
+@pytest.mark.anyio
+class TestCreateChunkAssets:
+    async def test_happy_adds_chunk_assets_and_flushes_without_committing(
+        self, repo: IngestionRepository, mock_db: MagicMock
+    ) -> None:
+        doc_id = uuid4()
+        chunk_id = uuid4()
+        payload = [
+            {
+                "document_id": doc_id,
+                "chunk_id": chunk_id,
+                "asset_id": "report_abc123def456_001",
+                "asset_type": AssetType.IMAGE,
+                "storage_bucket": "project-storage",
+                "storage_key": f"rag/assets/{doc_id}/report_abc123def456_001.png",
+                "mime_type": "image/png",
+                "file_size_bytes": 12345,
+                "width": 320,
+                "height": 240,
+                "page": 7,
+                "bbox": [320, 738, 571, 541],
+                "vlm_description": "Fig. 8 heatmap description",
+                "vlm_model": "gpt-4o-mini",
+            }
+        ]
+
+        created = await repo.create_chunk_assets(payload)
+
+        assert len(created) == 1
+        assert isinstance(created[0], ChunkAsset)
+        assert created[0].document_id == doc_id
+        assert created[0].chunk_id == chunk_id
+        assert created[0].asset_id == "report_abc123def456_001"
+        assert created[0].asset_type == AssetType.IMAGE
+        assert created[0].storage_bucket == "project-storage"
+        assert created[0].storage_key == f"rag/assets/{doc_id}/report_abc123def456_001.png"
+        assert created[0].width == 320
+        assert created[0].height == 240
+        assert created[0].page == 7
+        assert created[0].bbox == [320, 738, 571, 541]
+
+        mock_db.add_all.assert_called_once_with(created)
+        mock_db.flush.assert_awaited_once()
+        mock_db.commit.assert_not_awaited()
+        mock_db.rollback.assert_not_awaited()
+
+    async def test_edge_empty_list_returns_empty_without_db_calls(
+        self, repo: IngestionRepository, mock_db: MagicMock
+    ) -> None:
+        created = await repo.create_chunk_assets([])
+
+        assert created == []
+        mock_db.add_all.assert_not_called()
+        mock_db.flush.assert_not_awaited()
+        mock_db.commit.assert_not_awaited()

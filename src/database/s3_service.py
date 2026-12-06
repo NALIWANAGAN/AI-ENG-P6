@@ -5,7 +5,22 @@ from clients.s3_client import s3_client
 
 # store documents and images
 class S3StorageService:
-    
+
+    async def upload_bytes(
+        self,
+        object_key: str,
+        data: bytes,
+        content_type: str = "application/octet-stream",
+    ) -> str:
+        """Upload raw bytes directly to S3 and return the ``s3://bucket/key`` URI."""
+        await s3_client().put_object(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=object_key,
+            Body=data,
+            ContentType=content_type,
+        )
+        return f"s3://{settings.S3_BUCKET_NAME}/{object_key}"
+
     async def get_file_byte_size(self, object_key: str) -> int | None:
         """
         Returns the object's size in bytes using a lightweight HEAD request.

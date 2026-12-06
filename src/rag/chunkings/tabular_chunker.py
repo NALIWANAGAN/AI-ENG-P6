@@ -71,6 +71,21 @@ class TabularChunker(BaseChunker):
         source: str | None = None,
         content_hash: str | None = None,
     ) -> list[DocumentChunk]:
+        chunks, _ = self.chunk_with_images(
+            document_id=document_id,
+            path=path,
+            source=source,
+            content_hash=content_hash,
+        )
+        return chunks
+
+    def chunk_with_images(
+        self,
+        document_id: UUID,
+        path: Path | str | None = None,
+        source: str | None = None,
+        content_hash: str | None = None,
+    ) -> tuple[list[DocumentChunk], list[tuple[DocumentChunk, Image.Image]]]:
         target_raw = path if path is not None else self.path
         if target_raw is None:
             raise ValueError("Provide a file path.")
@@ -223,6 +238,7 @@ class TabularChunker(BaseChunker):
             chunks.append(chart_chunk)
 
         # Assign sequential bucket-safe asset IDs to attached Excel images & enrich via VLM
+        image_pairs: list[tuple[DocumentChunk, Image.Image]] = []
         if self.extract_images and image_tasks:
             for task in image_tasks:
                 asset_counter += 1
@@ -232,12 +248,12 @@ class TabularChunker(BaseChunker):
                         content_hash=file_hash,
                         asset_counter=asset_counter,
                     )
-            image_chunks = self.run_async(
+            image_pairs = self.run_async(
                 self.describe_image_chunks(image_tasks, image_from_pdf=False)
             )
-            chunks.extend(image_chunks)
+            chunks.extend(img_chunk for img_chunk, _ in image_pairs)
 
-        return chunks
+        return chunks, image_pairs
 
     # ------------------------------------------------------------------
     # Shared Helpers

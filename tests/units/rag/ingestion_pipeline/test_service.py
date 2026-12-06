@@ -1,14 +1,31 @@
+from contextlib import contextmanager
 from datetime import datetime, timezone
+from io import BytesIO
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 from botocore.exceptions import ClientError
 from fastapi import HTTPException
+from PIL import Image
 import pytest
 from sqlalchemy.exc import IntegrityError
 
 from core.settings import settings
-from rag.ingestion_pipeline.model import Document, IngestionStatus
+from rag.chunkings.schema import (
+    AssetMetadata,
+    DocumentChunk,
+    DocumentMetadata,
+    PDFTriage,
+)
+from rag.embeddings.dedup import DedupResult
+from rag.embeddings.schema import EmbeddedChunk
+from rag.ingestion_pipeline.model import (
+    AssetType,
+    Document,
+    IngestedDocument,
+    IngestionStatus,
+)
 from rag.ingestion_pipeline.repository import IngestionRepository
 from rag.ingestion_pipeline.schema import (
     ConfirmUploadRequest,
@@ -20,6 +37,7 @@ from rag.ingestion_pipeline.service import (
     MAX_FILE_SIZE_BYTES,
     IngestionPipelineService,
 )
+from rag.ingestions.loader import LoadedFile
 
 
 def _not_found_error() -> ClientError:
@@ -385,3 +403,279 @@ class TestBulkConfirmUploads:
 
         mock_db.commit.assert_awaited_once()
         mock_db.rollback.assert_awaited_once()
+
+
+# =======================================================
+# IngestionPipelineService.run_ingestion_pipeline (Image Assets)
+# =======================================================
+
+
+def _doc_response(**overrides) -> DocumentResponse:
+    now = datetime.now(timezone.utc)
+    key = overrides.pop(
+        "storage_key",
+        f"rag/document/20261206T120000_{uuid4().hex[:8]}/paper.pdf",
+    )
+    data = {
+        "id": uuid4(),
+        "source": f"s3://{settings.S3_BUCKET_NAME}/{key}",
+        "filename": "paper.pdf",
+        "file_type": "pdf",
+        "mime_type": "application/pdf",
+        "file_size_bytes": 4096,
+        "storage_key": key,
+        "status": IngestionStatus.PENDING,
+        "created_at": now,
+        "updated_at": now,
+    }
+    data.update(overrides)
+    return DocumentResponse(**data)
+
+
+def _hydrated_ingested(payload: dict) -> IngestedDocument:
+    now = datetime.now(timezone.utc)
+    return IngestedDocument(
+        id=uuid4(),
+        document_id=payload["document_id"],
+        collection_name=payload["collection_name"],
+        content_hash=payload["content_hash"],
+        chunking_strategy=payload.get("chunking_strategy"),
+        pdf_triage=payload.get("pdf_triage"),
+        embedding_model=payload.get("embedding_model"),
+        chunk_count=payload.get("chunk_count"),
+        error_message=payload.get("error_message"),
+        ingested_at=payload.get("ingested_at"),
+        created_at=now,
+        updated_at=now,
+    )
+
+
+@pytest.mark.anyio
+class TestRunIngestionPipelineImageAssets:
+    async def test_happy_uploads_image_assets_to_s3_sets_asset_key_before_upsert_and_persists_rows(
+        self,
+        service: IngestionPipelineService,
+        mock_repo: MagicMock,
+        mock_db: MagicMock,
+        mock_s3_client: MagicMock,
+        tmp_path: Path,
+    ) -> None:
+        doc = _doc_response()
+        local_pdf = tmp_path / "paper.pdf"
+        local_pdf.write_bytes(b"%PDF-1.4 mock")
+        content_hash = "a" * 64
+
+        text_chunk = DocumentChunk(
+            id=uuid4(),
+            document_id=doc.id,
+            type="text",
+            embed_text="Intro\nBody paragraph",
+            content="Body paragraph",
+            metadata=DocumentMetadata(
+                source=doc.source,
+                page=1,
+                path="Intro",
+                content_hash=content_hash,
+            ),
+        )
+        img_chunk = DocumentChunk(
+            id=uuid4(),
+            document_id=doc.id,
+            type="image",
+            embed_text="Fig. 8 heatmap description",
+            content="Fig. 8 heatmap description",
+            metadata=DocumentMetadata(
+                source=doc.source,
+                page=7,
+                path="Analysis",
+                content_hash=content_hash,
+            ),
+            asset_metadata=AssetMetadata(
+                bbox=[320, 738, 571, 541],
+                asset_id="paper_aaaaaaaaaaaa_001",
+                asset_key=None,
+            ),
+        )
+        pil_img = Image.new("RGB", (240, 180), color=(30, 120, 200))
+
+        @contextmanager
+        def _fake_load(_target: str):
+            yield [
+                LoadedFile(
+                    local_path=local_pdf,
+                    source=doc.source,
+                    content_hash=content_hash,
+                    is_temp=False,
+                )
+            ]
+
+        fake_chunker = MagicMock()
+        fake_chunker.pdf_triage.return_value = PDFTriage.DOCLING_IMAGE_ONLY
+        fake_chunker.factory_chunker.return_value = (
+            [text_chunk, img_chunk],
+            [(img_chunk, pil_img)],
+        )
+
+        # Capture asset_key at the exact moment vector_store.upsert is invoked
+        captured_upsert_keys: dict = {}
+
+        async def _fake_upsert(embedded_chunks: list[EmbeddedChunk]) -> None:
+            for emb in embedded_chunks:
+                if emb.chunk.type == "image" and emb.chunk.asset_metadata is not None:
+                    captured_upsert_keys[emb.chunk.id] = emb.chunk.asset_metadata.asset_key
+
+        fake_vector_store = MagicMock()
+        fake_vector_store.collection_name = "test_collection"
+        fake_vector_store.upsert = AsyncMock(side_effect=_fake_upsert)
+
+        service._chunker = fake_chunker
+        service._vector_store = fake_vector_store
+        service.loader.load = _fake_load  # type: ignore[method-assign]
+        service.embedder = AsyncMock(
+            side_effect=lambda chunks: [
+                EmbeddedChunk(chunk=c, vectors=[0.1, 0.2, 0.3]) for c in chunks
+            ]
+        )
+        service.embedder.model_name = "test-embedder"
+        service.dedup.deduplicate = AsyncMock(
+            return_value=DedupResult(is_duplicate=False, content_hash=content_hash)
+        )
+        mock_repo.update_document_status = AsyncMock(return_value=True)
+        mock_repo.create_ingested_document = AsyncMock(side_effect=_hydrated_ingested)
+        mock_repo.create_chunk_assets = AsyncMock(return_value=[])
+
+        response = await service.run_ingestion_pipeline([doc])
+
+        expected_storage_key = f"rag/assets/{doc.id}/paper_aaaaaaaaaaaa_001.png"
+        expected_asset_uri = f"s3://{settings.S3_BUCKET_NAME}/{expected_storage_key}"
+
+        assert response.succeeded == 1
+        assert response.failed == 0
+        assert response.skipped_duplicates == 0
+
+        # S3 put_object received valid PNG bytes with exact key and content type
+        mock_s3_client.put_object.assert_awaited_once()
+        put_kwargs = mock_s3_client.put_object.await_args.kwargs
+        assert put_kwargs["Bucket"] == settings.S3_BUCKET_NAME
+        assert put_kwargs["Key"] == expected_storage_key
+        assert put_kwargs["ContentType"] == "image/png"
+        with Image.open(BytesIO(put_kwargs["Body"])) as uploaded_img:
+            assert uploaded_img.format == "PNG"
+            assert uploaded_img.size == (240, 180)
+
+        # Vector store upsert saw the populated S3 asset_key
+        fake_vector_store.upsert.assert_awaited_once()
+        assert captured_upsert_keys == {img_chunk.id: expected_asset_uri}
+        assert img_chunk.asset_metadata.asset_key == expected_asset_uri
+
+        # ChunkAsset row persisted in Postgres with full metadata
+        mock_repo.create_chunk_assets.assert_awaited_once()
+        asset_rows = mock_repo.create_chunk_assets.await_args.args[0]
+        assert len(asset_rows) == 1
+        assert asset_rows[0] == {
+            "document_id": doc.id,
+            "chunk_id": img_chunk.id,
+            "asset_id": "paper_aaaaaaaaaaaa_001",
+            "asset_type": AssetType.IMAGE,
+            "storage_bucket": settings.S3_BUCKET_NAME,
+            "storage_key": expected_storage_key,
+            "mime_type": "image/png",
+            "file_size_bytes": len(put_kwargs["Body"]),
+            "width": 240,
+            "height": 180,
+            "page": 7,
+            "bbox": [320, 738, 571, 541],
+            "vlm_description": "Fig. 8 heatmap description",
+            "vlm_model": settings.VLM_MODEL_NAME,
+        }
+
+    async def test_edge_duplicate_document_skips_s3_image_upload_and_asset_persistence(
+        self,
+        service: IngestionPipelineService,
+        mock_repo: MagicMock,
+        mock_s3_client: MagicMock,
+        tmp_path: Path,
+    ) -> None:
+        doc = _doc_response()
+        local_pdf = tmp_path / "dup.pdf"
+        local_pdf.write_bytes(b"%PDF-1.4 dup")
+        content_hash = "b" * 64
+
+        img_chunk = DocumentChunk(
+            id=uuid4(),
+            document_id=doc.id,
+            type="image",
+            embed_text="Duplicate figure",
+            content="Duplicate figure",
+            metadata=DocumentMetadata(
+                source=doc.source,
+                page=1,
+                content_hash=content_hash,
+            ),
+            asset_metadata=AssetMetadata(
+                bbox=[0, 0, 100, 100],
+                asset_id="dup_bbbbbbbbbbbb_001",
+                asset_key=None,
+            ),
+        )
+        pil_img = Image.new("CMYK", (150, 120))
+
+        @contextmanager
+        def _fake_load(_target: str):
+            yield [
+                LoadedFile(
+                    local_path=local_pdf,
+                    source=doc.source,
+                    content_hash=content_hash,
+                    is_temp=False,
+                )
+            ]
+
+        fake_chunker = MagicMock()
+        fake_chunker.pdf_triage.return_value = PDFTriage.DOCLING_IMAGE_ONLY
+        fake_chunker.factory_chunker.return_value = (
+            [img_chunk],
+            [(img_chunk, pil_img)],
+        )
+
+        fake_vector_store = MagicMock()
+        fake_vector_store.collection_name = "test_collection"
+        fake_vector_store.upsert = AsyncMock()
+
+        service._chunker = fake_chunker
+        service._vector_store = fake_vector_store
+        service.loader.load = _fake_load  # type: ignore[method-assign]
+        service.embedder = AsyncMock(
+            return_value=[EmbeddedChunk(chunk=img_chunk, vectors=[0.1, 0.2])]
+        )
+        service.embedder.model_name = "test-embedder"
+        service.dedup.deduplicate = AsyncMock(
+            return_value=DedupResult(
+                is_duplicate=True,
+                match_type="exact",
+                score=100.0,
+                existing_document_id="existing-doc-id",
+                content_hash=content_hash,
+            )
+        )
+        mock_repo.update_document_status = AsyncMock(return_value=True)
+        mock_repo.create_ingested_document = AsyncMock(side_effect=_hydrated_ingested)
+        mock_repo.create_chunk_assets = AsyncMock(return_value=[])
+
+        response = await service.run_ingestion_pipeline([doc])
+
+        assert response.skipped_duplicates == 1
+        assert response.succeeded == 0
+        mock_s3_client.put_object.assert_not_awaited()
+        fake_vector_store.upsert.assert_not_awaited()
+        mock_repo.create_chunk_assets.assert_not_awaited()
+
+    async def test_edge_encode_image_png_converts_cmyk_to_rgb(
+        self, service: IngestionPipelineService
+    ) -> None:
+        cmyk_img = Image.new("CMYK", (120, 100), color=(10, 20, 30, 0))
+        png_bytes = service._encode_image_png(cmyk_img)
+        with Image.open(BytesIO(png_bytes)) as decoded:
+            assert decoded.format == "PNG"
+            assert decoded.mode == "RGB"
+            assert decoded.size == (120, 100)

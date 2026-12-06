@@ -1,20 +1,22 @@
 import asyncio
 from datetime import datetime, timezone
+from io import BytesIO
 import logging
 from pathlib import Path
 from uuid import UUID, uuid4
 
 from fastapi import Depends, HTTPException
+from PIL import Image
 from sqlalchemy.exc import IntegrityError
 
 from core.settings import settings
 from database.s3_service import S3StorageService
 from rag.chunkings.factory_chunker import FactoryChunker
-from rag.chunkings.schema import PDFTriage
+from rag.chunkings.schema import AssetMetadata, DocumentChunk, PDFTriage
 from rag.embeddings.dedup import DedupResult, Deduplication
 from rag.embeddings.document_embedder import DocumentEmbedder
 from rag.embeddings.document_vector_store import DocumentVectorStore
-from rag.ingestion_pipeline.model import IngestionStatus
+from rag.ingestion_pipeline.model import AssetType, IngestionStatus
 from rag.ingestion_pipeline.repository import IngestionRepository
 from rag.ingestion_pipeline.schema import (
     ChunkBreakdown,
@@ -235,7 +237,7 @@ class IngestionPipelineService:
                         )
 
                         # Call factory chunker to route the document to its correct chunker.
-                        chunks = await asyncio.to_thread(
+                        chunks, chunks_with_image = await asyncio.to_thread(
                             self.chunker.factory_chunker,
                             document_id=doc.id,
                             loaded=file,
@@ -290,6 +292,27 @@ class IngestionPipelineService:
                             )
                             continue
 
+                        # Upload extracted image assets to S3 after dedup passes so duplicates
+                        # never leave orphan assets, and inject asset_key before vector upsert.
+                        chunk_assets: list[dict] = []
+                        if chunks_with_image:
+                            asset_keys_by_chunk_id, chunk_assets = (
+                                await self._upload_image_assets(
+                                    document_id=doc.id,
+                                    image_pairs=chunks_with_image,
+                                )
+                            )
+                            for emb in embedded_chunks:
+                                asset_uri = asset_keys_by_chunk_id.get(emb.chunk.id)
+                                if asset_uri is not None:
+                                    if emb.chunk.asset_metadata is None:
+                                        emb.chunk.asset_metadata = AssetMetadata(
+                                            asset_id=str(emb.chunk.id),
+                                            asset_key=asset_uri,
+                                        )
+                                    else:
+                                        emb.chunk.asset_metadata.asset_key = asset_uri
+
                         # save in vector storage
                         logger.info("Document status update to INDEXING")
                         await self._update_document_status(
@@ -308,6 +331,7 @@ class IngestionPipelineService:
                             pdf_triage=pdf_triage,
                             chunk_count=len(embedded_chunks),
                             ingested_at=datetime.now(timezone.utc),
+                            chunk_assets=chunk_assets,
                         )
 
                         breakdown = ChunkBreakdown(
@@ -380,6 +404,79 @@ class IngestionPipelineService:
     def _generate_obj_key(self, filename: str, time_series: str) -> str:
         return f"rag/document/{time_series}/{Path(filename).name}"
 
+    def _generate_asset_obj_key(self, document_id: UUID, asset_id: str) -> str:
+        return f"rag/assets/{document_id}/{asset_id}.png"
+
+    def _encode_image_png(self, img: Image.Image) -> bytes:
+        buf = BytesIO()
+        to_save = img.convert("RGB") if img.mode == "CMYK" else img
+        to_save.save(buf, format="PNG")
+        return buf.getvalue()
+
+    async def _upload_image_assets(
+        self,
+        document_id: UUID,
+        image_pairs: list[tuple[DocumentChunk, Image.Image]],
+        max_concurrency: int = 5,
+    ) -> tuple[dict[UUID, str], list[dict]]:
+        """Upload extracted chunk images to S3, update chunk asset_key, and build ChunkAsset rows."""
+        sem = asyncio.Semaphore(max_concurrency)
+
+        async def _upload_one(
+            img_chunk: DocumentChunk, pil_img: Image.Image
+        ) -> tuple[UUID, str, dict]:
+            asset_id = (
+                img_chunk.asset_metadata.asset_id
+                if img_chunk.asset_metadata is not None
+                else str(img_chunk.id)
+            )
+            storage_key = self._generate_asset_obj_key(
+                document_id=document_id,
+                asset_id=asset_id,
+            )
+            png_bytes = await asyncio.to_thread(self._encode_image_png, pil_img)
+
+            async with sem:
+                asset_uri = await self.s3.upload_bytes(
+                    object_key=storage_key,
+                    data=png_bytes,
+                    content_type="image/png",
+                )
+
+            if img_chunk.asset_metadata is None:
+                img_chunk.asset_metadata = AssetMetadata(
+                    asset_id=asset_id,
+                    asset_key=asset_uri,
+                )
+            else:
+                img_chunk.asset_metadata.asset_key = asset_uri
+
+            width, height = pil_img.size
+            asset_record = {
+                "document_id": document_id,
+                "chunk_id": img_chunk.id,
+                "asset_id": asset_id,
+                "asset_type": AssetType.IMAGE,
+                "storage_bucket": settings.S3_BUCKET_NAME,
+                "storage_key": storage_key,
+                "mime_type": "image/png",
+                "file_size_bytes": len(png_bytes),
+                "width": width,
+                "height": height,
+                "page": img_chunk.metadata.page,
+                "bbox": img_chunk.asset_metadata.bbox,
+                "vlm_description": img_chunk.content,
+                "vlm_model": settings.VLM_MODEL_NAME,
+            }
+            return img_chunk.id, asset_uri, asset_record
+
+        uploaded = await asyncio.gather(
+            *(_upload_one(chunk, img) for chunk, img in image_pairs)
+        )
+        asset_keys_by_chunk_id = {chunk_id: uri for chunk_id, uri, _ in uploaded}
+        asset_records = [record for _, _, record in uploaded]
+        return asset_keys_by_chunk_id, asset_records
+
     def _resolve_chunking_strategy(
         self, file_type: str, pdf_triage: PDFTriage | None
     ) -> str:
@@ -415,6 +512,7 @@ class IngestionPipelineService:
         chunk_count: int | None = None,
         error_message: str | None = None,
         ingested_at: datetime | None = None,
+        chunk_assets: list[dict] | None = None,
     ):
         try:
             ingested = await self.ingestion_repo.create_ingested_document(
@@ -430,6 +528,8 @@ class IngestionPipelineService:
                     "ingested_at": ingested_at,
                 }
             )
+            if chunk_assets:
+                await self.ingestion_repo.create_chunk_assets(chunk_assets)
             await self.ingestion_repo.update_document_status(id=doc_id, new_status=status)
             await self.db.commit()
             return ingested

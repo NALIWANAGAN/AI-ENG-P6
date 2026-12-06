@@ -76,6 +76,31 @@ class BaseChunker(ABC):
     ) -> list[DocumentChunk]:
         """Chunk the document into ``list[DocumentChunk]``."""
 
+
+    def chunk_with_images(
+        self,
+        document_id: UUID,
+        path: Path | str | None = None,
+        source: str | None = None,
+        content_hash: str | None = None,
+    ) -> tuple[list[DocumentChunk], list[tuple[DocumentChunk, Image.Image]]]:
+        """Chunk the document and return ``(chunks, image_pairs)``.
+
+        Text-only chunkers inherit this default returning an empty image list;
+        multimodal chunkers (PDF, Tabular) override it to return extracted
+        ``(DocumentChunk, PIL.Image.Image)`` pairs alongside all chunks.
+        """
+        return (
+            self.chunk(
+                document_id=document_id,
+                path=path,
+                source=source,
+                content_hash=content_hash,
+            ),
+            [],
+        )
+
+
     def to_uuid(self, raw_id: str | None) -> UUID | None:
         if raw_id is None:
             return None
@@ -157,7 +182,7 @@ class BaseChunker(ABC):
         vlm_name: str = settings.VLM_MODEL_NAME,
         image_from_pdf: bool = False,
         max_concurrency: int = 5,
-    ) -> list[DocumentChunk]:
+    ) -> list[tuple[DocumentChunk, Image.Image]]:
         """Pass extracted images + surrounding context to VLM to generate search descriptions."""
         sem = asyncio.Semaphore(max_concurrency)
         owns_client = vlm_client is None
@@ -170,7 +195,7 @@ class BaseChunker(ABC):
             else vlm_client
         )
 
-        async def _enrich(task: ImageTask) -> DocumentChunk | None:
+        async def _enrich(task: ImageTask) -> tuple[DocumentChunk, Image.Image] | None:
             chunk = task.chunk
             img = task.image
             if not self.is_meaningful_image(img):
@@ -246,7 +271,7 @@ class BaseChunker(ABC):
                             if p
                         ]
                         chunk.embed_text = "\n".join(parts)
-                    return chunk
+                    return chunk, img
                 except MODEL_CLIENT_ERROR as exc:
                     logger.error(
                         "LLM provider error. Either rate limit, malformed api or server error. Check: %s",

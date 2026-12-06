@@ -283,15 +283,16 @@ def make_fake_httpx_stream(
     return FakeHttpxStream(body=body, status_code=status_code, headers=headers)
 
 
-def load_and_chunk(
+def load_and_chunk_with_images(
     factory: FactoryChunker,
     target: Path | str,
     loader: FileLoader | None = None,
     document_id: UUID | None = None,
-) -> list[DocumentChunk]:
-    """Run FileLoader -> FactoryChunker in the caller loop pattern."""
+) -> tuple[list[DocumentChunk], list[tuple[DocumentChunk, Image.Image]]]:
+    """Run FileLoader -> FactoryChunker and return both chunks and extracted image pairs."""
     file_loader = loader if loader is not None else FileLoader()
     chunks: list[DocumentChunk] = []
+    image_pairs: list[tuple[DocumentChunk, Image.Image]] = []
     with file_loader.load(target) as loaded_files:
         for loaded in loaded_files:
             doc_id = (
@@ -299,7 +300,24 @@ def load_and_chunk(
                 if (document_id is not None and len(loaded_files) == 1)
                 else uuid4()
             )
-            chunks.extend(factory.factory_chunker(document_id=doc_id, loaded=loaded))
+            file_chunks, file_images = factory.factory_chunker(
+                document_id=doc_id, loaded=loaded
+            )
+            chunks.extend(file_chunks)
+            image_pairs.extend(file_images)
+    return chunks, image_pairs
+
+
+def load_and_chunk(
+    factory: FactoryChunker,
+    target: Path | str,
+    loader: FileLoader | None = None,
+    document_id: UUID | None = None,
+) -> list[DocumentChunk]:
+    """Run FileLoader -> FactoryChunker in the caller loop pattern."""
+    chunks, _ = load_and_chunk_with_images(
+        factory=factory, target=target, loader=loader, document_id=document_id
+    )
     return chunks
 
 
@@ -484,9 +502,10 @@ def test_factory_accepts_loaded_file_directly_without_file_loader(
     )
 
     doc_id = uuid4()
-    chunks = factory.factory_chunker(document_id=doc_id, loaded=loaded)
+    chunks, image_pairs = factory.factory_chunker(document_id=doc_id, loaded=loaded)
 
     assert len(chunks) >= 1
+    assert image_pairs == []
     assert all(c.document_id == doc_id for c in chunks)
     assert all(c.metadata.source == "https://storage.example.com/direct.md" for c in chunks)
     assert all(c.metadata.content_hash == "custom-precomputed-sha256" for c in chunks)
@@ -594,7 +613,9 @@ def test_factory_chunks_image_only_pdf_without_real_llm_or_local_vlm(
     expected_hash = sha256_file(pdf_path)
 
     doc_id = uuid4()
-    chunks = load_and_chunk(factory, pdf_path, document_id=doc_id)
+    chunks, image_pairs = load_and_chunk_with_images(
+        factory, pdf_path, document_id=doc_id
+    )
 
     assert len(chunks) >= 1
     assert all(c.metadata.source == str(pdf_path) for c in chunks)
@@ -603,6 +624,11 @@ def test_factory_chunks_image_only_pdf_without_real_llm_or_local_vlm(
 
     image_chunks = [c for c in chunks if c.type == "image"]
     assert len(image_chunks) >= 1
+    assert len(image_pairs) == len(image_chunks)
+    for (pair_chunk, pair_img), img_chunk in zip(image_pairs, image_chunks):
+        assert pair_chunk is img_chunk
+        assert isinstance(pair_img, Image.Image)
+        assert pair_img.size[0] >= 100 and pair_img.size[1] >= 100
     for img_chunk in image_chunks:
         assert isinstance(img_chunk.id, UUID)
         assert img_chunk.content == stub_vlm_client.default_description
@@ -772,13 +798,17 @@ def test_factory_chunks_csv_and_excel_with_attached_image(
     ws.add_image(XLImage(io.BytesIO(make_png_bytes(240, 180))), "B6")
     wb.save(xlsx_path)
 
-    xlsx_chunks = load_and_chunk(factory, xlsx_path)
+    xlsx_chunks, xlsx_image_pairs = load_and_chunk_with_images(factory, xlsx_path)
 
     assert len({c.document_id for c in xlsx_chunks}) == 1
     assert all(c.metadata.content_hash == sha256_file(xlsx_path) for c in xlsx_chunks)
     assert any(c.type == "table" for c in xlsx_chunks)
     image_chunks = [c for c in xlsx_chunks if c.type == "image"]
     assert len(image_chunks) == 1
+    assert len(xlsx_image_pairs) == 1
+    assert xlsx_image_pairs[0][0] is image_chunks[0]
+    assert isinstance(xlsx_image_pairs[0][1], Image.Image)
+    assert xlsx_image_pairs[0][1].size == (240, 180)
     assert image_chunks[0].content == stub_vlm_client.default_description
     assert len(stub_vlm_client.instances) == 1
     stub_vlm_client.instances[0].close.assert_awaited_once()

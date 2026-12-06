@@ -3,6 +3,7 @@ from pathlib import Path
 from uuid import UUID
 
 import pymupdf
+from PIL import Image
 from llama_index.embeddings.huggingface import HuggingFaceEmbedding
 
 from rag.chunkings.base import BaseChunker
@@ -162,7 +163,7 @@ class FactoryChunker:
         self,
         document_id: UUID,
         loaded: LoadedFile
-    ) -> list[DocumentChunk]:
+    ) -> tuple[list[DocumentChunk], list[tuple[DocumentChunk, Image.Image]]]:
         """Load file(s) from URL or local path/dir, check file type, triage, and chunk."""
         file_type = self.detect_file_type(loaded.local_path)
         logger.info("Detected file_type='%s' for: %s", file_type, loaded.source)
@@ -204,11 +205,16 @@ class FactoryChunker:
             logger.warning("Unsupported file type '%s': %s", file_type, loaded.source)
             raise ValueError(f"Unsupported file type '{file_type}': {loaded.source}")
 
-        chunks = selected.chunk(
+        chunks, image_pairs = selected.chunk_with_images(
             document_id=document_id,
             path=loaded.local_path,
             source=loaded.source,
             content_hash=loaded.content_hash,
         )
-        logger.info("Produced %d chunk(s) for: %s", len(chunks), loaded.source)
-        return chunks
+        logger.info(
+            "Produced %d chunk(s) and %d image(s) for: %s",
+            len(chunks),
+            len(image_pairs),
+            loaded.source,
+        )
+        return chunks, image_pairs

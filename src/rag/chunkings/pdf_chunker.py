@@ -3,6 +3,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import tiktoken
+from PIL import Image
 from docling_core.transforms.chunker.hybrid_chunker import HybridChunker
 from docling.datamodel.base_models import InputFormat
 from docling.datamodel.pipeline_options import PdfPipelineOptions
@@ -13,7 +14,7 @@ from docling_core.types.doc.labels import DocItemLabel
 from llama_index.core.schema import BaseNode, Document as LIDocument, MetadataMode
 from llama_index.node_parser.docling import DoclingNodeParser
 from llama_index.readers.docling import DoclingReader
-
+from PIL import Image
 from rag.chunkings.base import BaseChunker, ImageTask
 from rag.chunkings.schema import AssetMetadata, DocumentChunk, DocumentMetadata
 
@@ -64,6 +65,22 @@ class PDFChunker(BaseChunker):
         source: str | None = None,
         content_hash: str | None = None,
     ) -> list[DocumentChunk]:
+        chunks, _ = self.chunk_with_images(
+            document_id=document_id,
+            path=path,
+            source=source,
+            content_hash=content_hash,
+        )
+        return chunks
+
+
+    def chunk_with_images(
+        self,
+        document_id: UUID,
+        path: Path | str | None = None,
+        source: str | None = None,
+        content_hash: str | None = None,
+    ) -> tuple[list[DocumentChunk], list[tuple[DocumentChunk, Image.Image]]]:
         target_path = (
             path
             if path is not None
@@ -96,6 +113,7 @@ class PDFChunker(BaseChunker):
             )
             chunks.append(chunk)
 
+        image_pairs: list[tuple[DocumentChunk, Image.Image]] = []
         if self.generate_picture_images:
             image_tasks, asset_counter = self._extract_image_tasks(
                 document_id=document_id,
@@ -105,12 +123,12 @@ class PDFChunker(BaseChunker):
                 content_hash=content_hash,
             )
             if image_tasks:
-                image_chunks = self.run_async(self.describe_image_chunks(
-                    image_tasks, image_from_pdf=True
-                ))
-                chunks.extend(image_chunks)
+                image_pairs = self.run_async(
+                    self.describe_image_chunks(image_tasks, image_from_pdf=True)
+                )
+                chunks.extend(img_chunk for img_chunk, _ in image_pairs)
 
-        return chunks
+        return chunks, image_pairs
 
 
     def _node_to_chunk(
