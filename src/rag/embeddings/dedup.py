@@ -224,26 +224,13 @@ class Deduplication:
 
     async def deduplicate(
         self,
-        path: Path | str | None = None,
         content_hash: str | None = None,
         embedded_chunks: list[EmbeddedChunk] | None = None,
         source: str | None = None,
         uploader: str | None = None,
     ) -> DedupResult:
-        """Orchestrate Stage 1 (exact hash) and Stage 2 (vector + filename + uploader)."""
+        """Run Stage 2 near-duplicate weighted scoring (80% content + 15% filename + 5% uploader)."""
         resolved_hash = content_hash
-
-        # Stage 1: Exact content_hash check (100%)
-        if resolved_hash is not None or path is not None:
-            exact_result = await self.check_content_matching(
-                path=path,
-                content_hash=resolved_hash,
-            )
-            resolved_hash = exact_result.content_hash
-            if exact_result.is_duplicate:
-                return exact_result
-
-        # Stage 2: Near-duplicate weighted scoring (80% content + 15% filename + 5% uploader)
         if not embedded_chunks:
             return DedupResult(is_duplicate=False, content_hash=resolved_hash)
 

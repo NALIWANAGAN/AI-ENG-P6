@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from io import BytesIO
 import logging
 from pathlib import Path
+from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import Depends, HTTPException
@@ -222,7 +223,26 @@ class IngestionPipelineService:
                     for file in loaded_files:
                         file.source = doc.source
                         content_hash = file.content_hash
+                        
+                        # Compare content hash early against successfully ingested docs
+                        existing_doc_id = await self.ingestion_repo.compare_hash_content(
+                            content_hash=content_hash,
+                            collection_name=collection_name,
+                        )
 
+                        if existing_doc_id is not None:
+                            res = await self.duplicated(
+                                doc=doc,
+                                collection_name=collection_name,
+                                content_hash=content_hash,
+                                existing_document_id=str(existing_doc_id),
+                                score=100.0,
+                                match_type="exact",
+                            )
+                            skipped_duplicates += 1
+                            results.append(res)
+                            continue
+                        
                         # update document status early
                         logger.info("Document status update to CHUNKING")
                         await self._update_document_status(
@@ -263,36 +283,19 @@ class IngestionPipelineService:
                         )
 
                         if run_deduplication.is_duplicate:
-                            logger.warning(
-                                "Duplicate found. Skipping the vector upsert for: %s",
-                                doc.filename,
-                            )
-                            reason = (
-                                f"Duplicate ({run_deduplication.match_type}, "
-                                f"{run_deduplication.score}%) of {run_deduplication.existing_document_id}"
-                            )
-                            ingested = await self._save_ingested_document(
-                                doc_id=doc.id,
-                                status=IngestionStatus.FAILED,
+                            res = await self.duplicated(
+                                doc=doc,
+                                existing_document_id=run_deduplication.existing_document_id,
+                                score=run_deduplication.score,
+                                match_type=run_deduplication.match_type,
+                                is_duplicate=run_deduplication.is_duplicate,
                                 collection_name=collection_name,
                                 content_hash=content_hash,
                                 chunking_strategy=chunking_strategy,
                                 pdf_triage=pdf_triage,
-                                chunk_count=0,
-                                error_message=reason,
                             )
                             skipped_duplicates += 1
-                            results.append(
-                                IngestionDocumentResult(
-                                    document=doc.model_copy(
-                                        update={"status": IngestionStatus.FAILED}
-                                    ),
-                                    ingested_document=IngestedDocumentResponse.model_validate(
-                                        ingested
-                                    ),
-                                    dedup=run_deduplication,
-                                )
-                            )
+                            results.append(res)
                             continue
 
                         # Upload extracted image assets to S3 after dedup passes so duplicates
@@ -413,6 +416,56 @@ class IngestionPipelineService:
     # =============================================================================
     # HELPER METHODS
     # =============================================================================
+    async def duplicated(
+        self,
+        doc: DocumentResponse,
+        collection_name: str,
+        content_hash: str,
+        existing_document_id: str | None = None,
+        score: float = 0.0,
+        match_type: Literal["none", "exact", "near"] = "near",
+        is_duplicate: bool = True,
+        chunking_strategy: str | None = None,
+        pdf_triage: PDFTriage | None = None,
+    ) -> IngestionDocumentResult:
+        logger.warning(
+            "Duplicate found. Skipping the vector upsert for: %s",
+            doc.filename,
+        )
+        reason = (
+            f"Duplicate ({match_type}, "
+            f"{score}%) of {existing_document_id}"
+        )
+        ingested = await self._save_ingested_document(
+            doc_id=doc.id,
+            status=IngestionStatus.FAILED,
+            collection_name=collection_name,
+            content_hash=content_hash,
+            chunking_strategy=chunking_strategy,
+            pdf_triage=pdf_triage,
+            chunk_count=0,
+            error_message=reason,
+        )
+
+        dedup = DedupResult(
+            is_duplicate=is_duplicate,
+            match_type=match_type,
+            score=score,
+            content_hash=content_hash,
+            existing_document_id=existing_document_id,
+        )
+
+        return IngestionDocumentResult(
+            document=doc.model_copy(
+                update={"status": IngestionStatus.FAILED}
+            ),
+            ingested_document=IngestedDocumentResponse.model_validate(
+                ingested
+            ),
+            dedup=dedup,
+        )
+    
+    
     def _generate_obj_key(self, filename: str, time_series: str) -> str:
         return f"rag/document/{time_series}/{Path(filename).name}"
 

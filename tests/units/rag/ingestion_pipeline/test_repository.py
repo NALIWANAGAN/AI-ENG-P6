@@ -237,3 +237,27 @@ class TestCreateTabularTables:
         mock_db.add_all.assert_not_called()
         mock_db.flush.assert_not_awaited()
         mock_db.commit.assert_not_awaited()
+
+
+# =======================================================
+# IngestionRepository.compare_hash_content
+# =======================================================
+
+
+@pytest.mark.anyio
+class TestCompareHashContent:
+    async def test_returns_existing_document_id_or_none(
+        self, repo: IngestionRepository, mock_db: MagicMock
+    ) -> None:
+        existing_id = uuid4()
+        mock_result = MagicMock()
+        mock_result.scalar_one_or_none.side_effect = [existing_id, None]
+        mock_db.execute = AsyncMock(return_value=mock_result)
+
+        found = await repo.compare_hash_content("abc123", "test_col")
+        missing = await repo.compare_hash_content("xyz999", "test_col")
+
+        assert found == existing_id
+        assert missing is None
+        assert mock_db.execute.await_count == 2
+        mock_db.commit.assert_not_awaited()

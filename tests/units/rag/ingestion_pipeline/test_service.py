@@ -566,6 +566,7 @@ class TestRunIngestionPipelineImageAssets:
         service.dedup.deduplicate = AsyncMock(
             return_value=DedupResult(is_duplicate=False, content_hash=content_hash)
         )
+        mock_repo.compare_hash_content = AsyncMock(return_value=None)
         mock_repo.update_document_status = AsyncMock(return_value=True)
         mock_repo.create_ingested_document = AsyncMock(side_effect=_hydrated_ingested)
         mock_repo.create_chunk_assets = AsyncMock(return_value=[])
@@ -705,12 +706,13 @@ class TestRunIngestionPipelineImageAssets:
         service.dedup.deduplicate = AsyncMock(
             return_value=DedupResult(
                 is_duplicate=True,
-                match_type="exact",
-                score=100.0,
+                match_type="near",
+                score=88.5,
                 existing_document_id="existing-doc-id",
                 content_hash=content_hash,
             )
         )
+        mock_repo.compare_hash_content = AsyncMock(return_value=None)
         mock_repo.update_document_status = AsyncMock(return_value=True)
         mock_repo.create_ingested_document = AsyncMock(side_effect=_hydrated_ingested)
         mock_repo.create_chunk_assets = AsyncMock(return_value=[])
@@ -734,3 +736,58 @@ class TestRunIngestionPipelineImageAssets:
             assert decoded.format == "PNG"
             assert decoded.mode == "RGB"
             assert decoded.size == (120, 100)
+
+    async def test_happy_early_exact_hash_match_skips_chunking_and_embedding(
+        self,
+        service: IngestionPipelineService,
+        mock_repo: MagicMock,
+        mock_s3_client: MagicMock,
+        tmp_path: Path,
+    ) -> None:
+        doc1 = _doc_response(filename="dup1.pdf")
+        doc2 = _doc_response(filename="dup2.pdf")
+        existing_id = uuid4()
+        local_pdf = tmp_path / "dup.pdf"
+        local_pdf.write_bytes(b"%PDF-1.4 dup")
+        content_hash = "c" * 64
+
+        @contextmanager
+        def _fake_load(_target: str):
+            yield [
+                LoadedFile(
+                    local_path=local_pdf,
+                    source=doc1.source,
+                    content_hash=content_hash,
+                    is_temp=False,
+                )
+            ]
+
+        fake_chunker = MagicMock()
+        fake_vector_store = MagicMock()
+        fake_vector_store.collection_name = "test_collection"
+        fake_vector_store.upsert = AsyncMock()
+
+        service._chunker = fake_chunker
+        service._vector_store = fake_vector_store
+        service.loader.load = _fake_load  # type: ignore[method-assign]
+        service.embedder = AsyncMock()
+        service.embedder.model_name = "test-embedder"
+        service.dedup.deduplicate = AsyncMock()
+
+        mock_repo.compare_hash_content = AsyncMock(return_value=existing_id)
+        mock_repo.update_document_status = AsyncMock(return_value=True)
+        mock_repo.create_ingested_document = AsyncMock(side_effect=_hydrated_ingested)
+
+        response = await service.run_ingestion_pipeline([doc1, doc2])
+
+        assert response.skipped_duplicates == 2
+        assert response.succeeded == 0
+        assert response.failed == 0
+        assert response.results[0].dedup.match_type == "exact"
+        assert response.results[0].dedup.score == 100.0
+        assert response.results[0].dedup.existing_document_id == str(existing_id)
+        fake_chunker.factory_chunker.assert_not_called()
+        service.embedder.assert_not_awaited()
+        service.dedup.deduplicate.assert_not_awaited()
+        mock_s3_client.put_object.assert_not_awaited()
+        fake_vector_store.upsert.assert_not_awaited()

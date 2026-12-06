@@ -346,34 +346,9 @@ def test_check_uploader_match_edge_cases(
 
 @pytest.mark.anyio
 class TestDeduplicateOrchestrator:
-    async def test_happy_stage1_exact_hit_short_circuits_stage2(
+    async def test_happy_no_embedded_chunks_returns_not_duplicate(
         self, mock_qdrant_client: MagicMock
     ) -> None:
-        mock_qdrant_client.scroll.return_value = (
-            [SimpleNamespace(payload={"document_id": "exact-doc-1"})],
-            None,
-        )
-        embedded = [make_embedded_chunk()]
-
-        result = await Deduplication(vector_name="dense").deduplicate(
-            content_hash="exact-hash",
-            embedded_chunks=embedded,
-            source="docs/Q3_Report.pdf",
-            uploader="alice",
-        )
-
-        assert result.is_duplicate is True
-        assert result.match_type == "exact"
-        assert result.score == 100.0
-        assert result.existing_document_id == "exact-doc-1"
-        # Must NOT run Stage 2 vector queries when Stage 1 already matched
-        mock_qdrant_client.query_points.assert_not_awaited()
-
-    async def test_happy_stage1_only_not_found(
-        self, mock_qdrant_client: MagicMock
-    ) -> None:
-        mock_qdrant_client.scroll.return_value = ([], None)
-
         result = await Deduplication().deduplicate(content_hash="brand-new-hash")
 
         assert result.is_duplicate is False

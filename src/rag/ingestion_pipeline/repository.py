@@ -1,7 +1,7 @@
 from uuid import UUID
 
 from fastapi import Depends
-from sqlalchemy import update
+from sqlalchemy import update, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.db_session import get_async_db
@@ -18,6 +18,22 @@ from rag.ingestion_pipeline.model import (
 class IngestionRepository:
     def __init__(self, db: AsyncSession = Depends(get_async_db)):
         self.db = db
+
+
+    async def compare_hash_content(
+        self, content_hash: str, collection_name: str
+    ) -> UUID | None:
+        stmt = (
+            select(IngestedDocument.document_id)
+            .where(IngestedDocument.content_hash == content_hash)
+            .where(IngestedDocument.collection_name == collection_name)
+            .where(IngestedDocument.ingested_at.is_not(None))
+            .limit(1)
+        )
+
+        result = await self.db.execute(stmt)
+        return result.scalar_one_or_none()
+
 
     async def create_documents(self, documents: list[dict]) -> list[Document]:
         if not documents:
