@@ -81,7 +81,6 @@ class UploadUrlRequest(BaseSchema):
     """Request a presigned S3 PUT URL before triggering ingestion by `storage_key`."""
     filename: str = Field(min_length=1, max_length=255)
     content_type: str = Field(min_length=1, max_length=128, description="S3 compatible mime type. E.g: image/jpg...")
-    expires_in: int = Field(default=3600, ge=60, le=86400, description="Generated signed upload url expiration.")
 
     def validate_content_type(self) -> None:
         # call in service
@@ -96,7 +95,6 @@ class ConfirmUploadRequest(BaseSchema):
     file_type: str = Field(min_length=1, max_length=32, description="File extension without leading dot.")
     mime_type: str = Field(min_length=1, max_length=128, description="Validated MIME type.")
     storage_key: str = Field(min_length=1, max_length=512, description="S3 file object key.")
-    expires_in: int = Field(description="Signed URL expiration in seconds.")
 
         
 # =====================================================================

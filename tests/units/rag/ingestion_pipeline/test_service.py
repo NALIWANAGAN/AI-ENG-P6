@@ -60,7 +60,6 @@ def _confirm_item(**overrides) -> ConfirmUploadRequest:
         "file_type": "pdf",
         "mime_type": "application/pdf",
         "storage_key": key,
-        "expires_in": 3600,
     }
     data.update(overrides)
     return ConfirmUploadRequest(**data)

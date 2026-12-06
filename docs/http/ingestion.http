@@ -11,8 +11,7 @@ Content-Type: application/json
 [
   {
     "filename": "schema_aware_chunking_test_data.xlsx",
-    "contentType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    "expiresIn": 3600
+    "contentType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
   }
 ]
 
