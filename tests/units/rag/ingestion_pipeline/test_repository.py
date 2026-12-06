@@ -4,7 +4,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.exc import IntegrityError
 
-from rag.ingestion_pipeline.model import AssetType, ChunkAsset, Document
+from rag.ingestion_pipeline.model import AssetType, ChunkAsset, Document, TabularTable
 from rag.ingestion_pipeline.repository import IngestionRepository
 
 
@@ -164,6 +164,74 @@ class TestCreateChunkAssets:
         self, repo: IngestionRepository, mock_db: MagicMock
     ) -> None:
         created = await repo.create_chunk_assets([])
+
+        assert created == []
+        mock_db.add_all.assert_not_called()
+        mock_db.flush.assert_not_awaited()
+        mock_db.commit.assert_not_awaited()
+
+
+# =======================================================
+# IngestionRepository.create_tabular_tables
+# =======================================================
+
+
+@pytest.mark.anyio
+class TestCreateTabularTables:
+    async def test_happy_adds_tabular_tables_and_flushes_without_committing(
+        self, repo: IngestionRepository, mock_db: MagicMock
+    ) -> None:
+        doc_id = uuid4()
+        chunk_id = uuid4()
+        payload = [
+            {
+                "document_id": doc_id,
+                "chunk_id": chunk_id,
+                "sheet_name": "Transactions",
+                "table_title": "Transactions",
+                "duckdb_table_name": "workbook__transactions__abcdef123456",
+                "row_count": 220,
+                "column_count": 11,
+                "columns_schema": [
+                    {
+                        "name": "transaction_id",
+                        "original_name": "transaction_id",
+                        "dtype": "object",
+                        "nullable": False,
+                    }
+                ],
+                "relationships_meta": {
+                    "customer_id": {
+                        "references_table": "workbook__customers__abcdef123456",
+                        "references_sheet": "Customers",
+                        "references_column": "customer_id",
+                    }
+                },
+            }
+        ]
+
+        created = await repo.create_tabular_tables(payload)
+
+        assert len(created) == 1
+        assert isinstance(created[0], TabularTable)
+        assert created[0].document_id == doc_id
+        assert created[0].chunk_id == chunk_id
+        assert created[0].sheet_name == "Transactions"
+        assert created[0].duckdb_table_name == "workbook__transactions__abcdef123456"
+        assert created[0].row_count == 220
+        assert created[0].column_count == 11
+        assert created[0].columns_schema == payload[0]["columns_schema"]
+        assert created[0].relationships_meta == payload[0]["relationships_meta"]
+
+        mock_db.add_all.assert_called_once_with(created)
+        mock_db.flush.assert_awaited_once()
+        mock_db.commit.assert_not_awaited()
+        mock_db.rollback.assert_not_awaited()
+
+    async def test_edge_empty_list_returns_empty_without_db_calls(
+        self, repo: IngestionRepository, mock_db: MagicMock
+    ) -> None:
+        created = await repo.create_tabular_tables([])
 
         assert created == []
         mock_db.add_all.assert_not_called()

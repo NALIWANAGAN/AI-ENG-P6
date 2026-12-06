@@ -3,14 +3,13 @@ from pathlib import Path
 from uuid import UUID
 
 import pymupdf
-from PIL import Image
 from llama_index.embeddings.huggingface import HuggingFaceEmbedding
 
 from rag.chunkings.base import BaseChunker
 from rag.chunkings.code_chunker import CodeChunker, EXT_TO_LANG
 from rag.chunkings.md_chunker import MDChunker
 from rag.chunkings.pdf_chunker import PDFChunker
-from rag.chunkings.schema import DocumentChunk, PDFTriage
+from rag.chunkings.schema import ChunkResult, PDFTriage
 from rag.chunkings.txt_chunker import TXTChunker
 from rag.chunkings.tabular_chunker import TabularChunker
 from core.settings import settings
@@ -163,7 +162,7 @@ class FactoryChunker:
         self,
         document_id: UUID,
         loaded: LoadedFile
-    ) -> tuple[list[DocumentChunk], list[tuple[DocumentChunk, Image.Image]]]:
+    ) -> ChunkResult:
         """Load file(s) from URL or local path/dir, check file type, triage, and chunk."""
         file_type = self.detect_file_type(loaded.local_path)
         logger.info("Detected file_type='%s' for: %s", file_type, loaded.source)
@@ -205,16 +204,17 @@ class FactoryChunker:
             logger.warning("Unsupported file type '%s': %s", file_type, loaded.source)
             raise ValueError(f"Unsupported file type '{file_type}': {loaded.source}")
 
-        chunks, image_pairs = selected.chunk_with_images(
+        result = selected.chunk_with_assets(
             document_id=document_id,
             path=loaded.local_path,
             source=loaded.source,
             content_hash=loaded.content_hash,
         )
         logger.info(
-            "Produced %d chunk(s) and %d image(s) for: %s",
-            len(chunks),
-            len(image_pairs),
+            "Produced %d chunk(s), %d image(s), and %d tabular table(s) for: %s",
+            len(result.chunks),
+            len(result.image_assets),
+            len(result.tabular_tables),
             loaded.source,
         )
-        return chunks, image_pairs
+        return result

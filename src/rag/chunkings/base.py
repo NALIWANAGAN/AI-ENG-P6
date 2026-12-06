@@ -22,7 +22,7 @@ from openai import (
 )
 from PIL import Image
 
-from rag.chunkings.schema import DocumentChunk
+from rag.chunkings.schema import ChunkResult, DocumentChunk
 from clients.openai_client import model_client
 from core.settings import settings
 
@@ -77,27 +77,26 @@ class BaseChunker(ABC):
         """Chunk the document into ``list[DocumentChunk]``."""
 
 
-    def chunk_with_images(
+    def chunk_with_assets(
         self,
         document_id: UUID,
         path: Path | str | None = None,
         source: str | None = None,
         content_hash: str | None = None,
-    ) -> tuple[list[DocumentChunk], list[tuple[DocumentChunk, Image.Image]]]:
-        """Chunk the document and return ``(chunks, image_pairs)``.
+    ) -> ChunkResult:
+        """Chunk the document and return a ``ChunkResult`` (chunks, image_assets, tabular_tables).
 
-        Text-only chunkers inherit this default returning an empty image list;
-        multimodal chunkers (PDF, Tabular) override it to return extracted
-        ``(DocumentChunk, PIL.Image.Image)`` pairs alongside all chunks.
+        Text-only chunkers inherit this default returning empty asset lists;
+        multimodal/tabular chunkers (PDF, Tabular) override it to include extracted
+        images and DuckDB table metadata alongside all chunks.
         """
-        return (
-            self.chunk(
+        return ChunkResult(
+            chunks=self.chunk(
                 document_id=document_id,
                 path=path,
                 source=source,
                 content_hash=content_hash,
-            ),
-            [],
+            )
         )
 
 

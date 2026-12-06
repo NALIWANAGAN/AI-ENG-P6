@@ -14,9 +14,11 @@ from sqlalchemy.exc import IntegrityError
 from core.settings import settings
 from rag.chunkings.schema import (
     AssetMetadata,
+    ChunkResult,
     DocumentChunk,
     DocumentMetadata,
     PDFTriage,
+    TabularTableMeta,
 )
 from rag.embeddings.dedup import DedupResult
 from rag.embeddings.schema import EmbeddedChunk
@@ -509,11 +511,36 @@ class TestRunIngestionPipelineImageAssets:
                 )
             ]
 
+        tabular_meta = TabularTableMeta(
+            chunk_id=text_chunk.id,
+            sheet_name="Transactions",
+            table_title="Transactions",
+            duckdb_table_name="paper__transactions__aaaaaaaaaaaa",
+            row_count=220,
+            column_count=11,
+            columns_schema=[
+                {
+                    "name": "transaction_id",
+                    "original_name": "transaction_id",
+                    "dtype": "object",
+                    "nullable": False,
+                }
+            ],
+            relationships_meta={
+                "customer_id": {
+                    "references_table": "paper__customers__aaaaaaaaaaaa",
+                    "references_sheet": "Customers",
+                    "references_column": "customer_id",
+                }
+            },
+        )
+
         fake_chunker = MagicMock()
         fake_chunker.pdf_triage.return_value = PDFTriage.DOCLING_IMAGE_ONLY
-        fake_chunker.factory_chunker.return_value = (
-            [text_chunk, img_chunk],
-            [(img_chunk, pil_img)],
+        fake_chunker.factory_chunker.return_value = ChunkResult(
+            chunks=[text_chunk, img_chunk],
+            image_assets=[(img_chunk, pil_img)],
+            tabular_tables=[tabular_meta],
         )
 
         # Capture asset_key at the exact moment vector_store.upsert is invoked
@@ -543,6 +570,7 @@ class TestRunIngestionPipelineImageAssets:
         mock_repo.update_document_status = AsyncMock(return_value=True)
         mock_repo.create_ingested_document = AsyncMock(side_effect=_hydrated_ingested)
         mock_repo.create_chunk_assets = AsyncMock(return_value=[])
+        mock_repo.create_tabular_tables = AsyncMock(return_value=[])
 
         response = await service.run_ingestion_pipeline([doc])
 
@@ -589,6 +617,22 @@ class TestRunIngestionPipelineImageAssets:
             "vlm_model": settings.VLM_MODEL_NAME,
         }
 
+        # TabularTable row persisted in Postgres with document_id attached
+        mock_repo.create_tabular_tables.assert_awaited_once()
+        tabular_rows = mock_repo.create_tabular_tables.await_args.args[0]
+        assert len(tabular_rows) == 1
+        assert tabular_rows[0] == {
+            "document_id": doc.id,
+            "chunk_id": text_chunk.id,
+            "sheet_name": "Transactions",
+            "table_title": "Transactions",
+            "duckdb_table_name": "paper__transactions__aaaaaaaaaaaa",
+            "row_count": 220,
+            "column_count": 11,
+            "columns_schema": tabular_meta.columns_schema,
+            "relationships_meta": tabular_meta.relationships_meta,
+        }
+
     async def test_edge_duplicate_document_skips_s3_image_upload_and_asset_persistence(
         self,
         service: IngestionPipelineService,
@@ -633,9 +677,19 @@ class TestRunIngestionPipelineImageAssets:
 
         fake_chunker = MagicMock()
         fake_chunker.pdf_triage.return_value = PDFTriage.DOCLING_IMAGE_ONLY
-        fake_chunker.factory_chunker.return_value = (
-            [img_chunk],
-            [(img_chunk, pil_img)],
+        fake_chunker.factory_chunker.return_value = ChunkResult(
+            chunks=[img_chunk],
+            image_assets=[(img_chunk, pil_img)],
+            tabular_tables=[
+                TabularTableMeta(
+                    chunk_id=img_chunk.id,
+                    sheet_name="DupSheet",
+                    table_title="DupTable",
+                    duckdb_table_name="dup__dupsheet__bbbbbbbbbbbb",
+                    row_count=5,
+                    column_count=2,
+                )
+            ],
         )
 
         fake_vector_store = MagicMock()
@@ -661,6 +715,7 @@ class TestRunIngestionPipelineImageAssets:
         mock_repo.update_document_status = AsyncMock(return_value=True)
         mock_repo.create_ingested_document = AsyncMock(side_effect=_hydrated_ingested)
         mock_repo.create_chunk_assets = AsyncMock(return_value=[])
+        mock_repo.create_tabular_tables = AsyncMock(return_value=[])
 
         response = await service.run_ingestion_pipeline([doc])
 
@@ -669,6 +724,7 @@ class TestRunIngestionPipelineImageAssets:
         mock_s3_client.put_object.assert_not_awaited()
         fake_vector_store.upsert.assert_not_awaited()
         mock_repo.create_chunk_assets.assert_not_awaited()
+        mock_repo.create_tabular_tables.assert_not_awaited()
 
     async def test_edge_encode_image_png_converts_cmyk_to_rgb(
         self, service: IngestionPipelineService

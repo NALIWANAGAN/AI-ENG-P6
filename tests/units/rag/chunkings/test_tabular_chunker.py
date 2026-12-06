@@ -349,3 +349,59 @@ def test_sad_paths_missing_path_nonexistent_and_unsupported_format(
     bad.write_text("not tabular", encoding="utf-8")
     with pytest.raises(ValueError, match="Unsupported tabular format"):
         chunker.chunk(document_id=uuid4(), path=bad)
+
+
+def test_chunk_with_assets_returns_tabular_table_metadata_with_fks_only_when_duckdb_enabled(
+    tmp_path: Path,
+) -> None:
+    xlsx_path = tmp_path / "sales_rel.xlsx"
+    wb = openpyxl.Workbook()
+    ws_cust = wb.active
+    assert ws_cust is not None
+    ws_cust.title = "Customers"
+    ws_cust.append(["customer_id", "Customer Name"])
+    ws_cust.append(["C-1", "Acme Corp"])
+    ws_cust.append(["C-2", "Globex Inc"])
+
+    ws_ord = wb.create_sheet("Orders")
+    ws_ord.append(["order_id", "customer_id", "Amount"])
+    ws_ord.append(["O-1", "C-1", 500])
+    ws_ord.append(["O-2", "C-2", 750])
+    wb.save(xlsx_path)
+
+    # Without duckdb_path, no DuckDB tables are persisted so tabular_tables is empty
+    no_db_result = TabularChunker().chunk_with_assets(
+        document_id=uuid4(), path=xlsx_path
+    )
+    assert no_db_result.tabular_tables == []
+
+    # With duckdb_path, TabularTableMeta captures schema, row/col counts, chunk_id, and FK links
+    duckdb_file = tmp_path / "tables.duckdb"
+    result = TabularChunker(duckdb_path=duckdb_file).chunk_with_assets(
+        document_id=uuid4(), path=xlsx_path
+    )
+
+    assert len(result.tabular_tables) == 2
+    by_sheet = {t.sheet_name: t for t in result.tabular_tables}
+    assert set(by_sheet.keys()) == {"Customers", "Orders"}
+
+    cust_meta = by_sheet["Customers"]
+    ord_meta = by_sheet["Orders"]
+    chunk_ids = {c.id for c in result.chunks}
+
+    assert cust_meta.chunk_id in chunk_ids
+    assert cust_meta.row_count == 2
+    assert cust_meta.column_count == 2
+    assert [c["name"] for c in cust_meta.columns_schema] == ["customer_id", "customer_name"]
+    assert [c["original_name"] for c in cust_meta.columns_schema] == ["customer_id", "Customer Name"]
+
+    assert ord_meta.chunk_id in chunk_ids
+    assert ord_meta.row_count == 2
+    assert ord_meta.column_count == 3
+    assert ord_meta.relationships_meta == {
+        "customer_id": {
+            "references_table": cust_meta.duckdb_table_name,
+            "references_sheet": "Customers",
+            "references_column": "customer_id",
+        }
+    }

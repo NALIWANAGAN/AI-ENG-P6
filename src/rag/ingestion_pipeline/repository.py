@@ -11,6 +11,7 @@ from rag.ingestion_pipeline.model import (
     Document,
     IngestedDocument,
     IngestionStatus,
+    TabularTable,
 )
 
 
@@ -78,6 +79,30 @@ class IngestionRepository:
                 vlm_model=asset.get("vlm_model"),
             )
             for asset in assets
+        ]
+
+        self.db.add_all(rows)
+        await self.db.flush()
+        return rows
+
+
+    async def create_tabular_tables(self, tables: list[dict]) -> list[TabularTable]:
+        if not tables:
+            return []
+
+        rows = [
+            TabularTable(
+                document_id=table["document_id"],
+                chunk_id=table.get("chunk_id"),
+                sheet_name=table.get("sheet_name"),
+                table_title=table.get("table_title"),
+                duckdb_table_name=table["duckdb_table_name"],
+                row_count=table.get("row_count", 0),
+                column_count=table.get("column_count", 0),
+                columns_schema=table.get("columns_schema", []),
+                relationships_meta=table.get("relationships_meta", {}),
+            )
+            for table in tables
         ]
 
         self.db.add_all(rows)

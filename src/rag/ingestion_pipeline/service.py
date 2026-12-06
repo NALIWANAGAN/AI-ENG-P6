@@ -237,11 +237,14 @@ class IngestionPipelineService:
                         )
 
                         # Call factory chunker to route the document to its correct chunker.
-                        chunks, chunks_with_image = await asyncio.to_thread(
+                        chunk_result = await asyncio.to_thread(
                             self.chunker.factory_chunker,
                             document_id=doc.id,
                             loaded=file,
                         )
+                        chunks = chunk_result.chunks
+                        chunks_with_image = chunk_result.image_assets
+                        tabular_tables_meta = chunk_result.tabular_tables
 
                         logger.info("Document status update to EMBEDDING")
                         await self._update_document_status(
@@ -313,6 +316,14 @@ class IngestionPipelineService:
                                     else:
                                         emb.chunk.asset_metadata.asset_key = asset_uri
 
+                        tabular_table_records = [
+                            {
+                                "document_id": doc.id,
+                                **meta.model_dump(),
+                            }
+                            for meta in tabular_tables_meta
+                        ]
+
                         # save in vector storage
                         logger.info("Document status update to INDEXING")
                         await self._update_document_status(
@@ -332,6 +343,7 @@ class IngestionPipelineService:
                             chunk_count=len(embedded_chunks),
                             ingested_at=datetime.now(timezone.utc),
                             chunk_assets=chunk_assets,
+                            tabular_tables=tabular_table_records,
                         )
 
                         breakdown = ChunkBreakdown(
@@ -404,14 +416,17 @@ class IngestionPipelineService:
     def _generate_obj_key(self, filename: str, time_series: str) -> str:
         return f"rag/document/{time_series}/{Path(filename).name}"
 
+
     def _generate_asset_obj_key(self, document_id: UUID, asset_id: str) -> str:
         return f"rag/assets/{document_id}/{asset_id}.png"
+
 
     def _encode_image_png(self, img: Image.Image) -> bytes:
         buf = BytesIO()
         to_save = img.convert("RGB") if img.mode == "CMYK" else img
         to_save.save(buf, format="PNG")
         return buf.getvalue()
+
 
     async def _upload_image_assets(
         self,
@@ -477,6 +492,7 @@ class IngestionPipelineService:
         asset_records = [record for _, _, record in uploaded]
         return asset_keys_by_chunk_id, asset_records
 
+
     def _resolve_chunking_strategy(
         self, file_type: str, pdf_triage: PDFTriage | None
     ) -> str:
@@ -513,6 +529,7 @@ class IngestionPipelineService:
         error_message: str | None = None,
         ingested_at: datetime | None = None,
         chunk_assets: list[dict] | None = None,
+        tabular_tables: list[dict] | None = None,
     ):
         try:
             ingested = await self.ingestion_repo.create_ingested_document(
@@ -530,6 +547,8 @@ class IngestionPipelineService:
             )
             if chunk_assets:
                 await self.ingestion_repo.create_chunk_assets(chunk_assets)
+            if tabular_tables:
+                await self.ingestion_repo.create_tabular_tables(tabular_tables)
             await self.ingestion_repo.update_document_status(id=doc_id, new_status=status)
             await self.db.commit()
             return ingested

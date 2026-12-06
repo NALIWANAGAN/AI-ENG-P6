@@ -21,7 +21,13 @@ from openpyxl.worksheet.worksheet import Worksheet
 from PIL import Image, UnidentifiedImageError
 
 from rag.chunkings.base import BaseChunker, ImageTask
-from rag.chunkings.schema import AssetMetadata, DocumentChunk, DocumentMetadata
+from rag.chunkings.schema import (
+    AssetMetadata,
+    ChunkResult,
+    DocumentChunk,
+    DocumentMetadata,
+    TabularTableMeta,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +43,14 @@ class DetectedBlock:
     df: pd.DataFrame | None = None
     text_lines: list[str] = field(default_factory=list)
     table_name: str = ""
+
+
+@dataclass
+class _PersistedDuckDBTable:
+    asset_key: str
+    sql_table: str
+    columns_schema: list[dict[str, Any]]
+    col_name_map: dict[str, str]
 
 
 class TabularChunker(BaseChunker):
@@ -71,21 +85,20 @@ class TabularChunker(BaseChunker):
         source: str | None = None,
         content_hash: str | None = None,
     ) -> list[DocumentChunk]:
-        chunks, _ = self.chunk_with_images(
+        return self.chunk_with_assets(
             document_id=document_id,
             path=path,
             source=source,
             content_hash=content_hash,
-        )
-        return chunks
+        ).chunks
 
-    def chunk_with_images(
+    def chunk_with_assets(
         self,
         document_id: UUID,
         path: Path | str | None = None,
         source: str | None = None,
         content_hash: str | None = None,
-    ) -> tuple[list[DocumentChunk], list[tuple[DocumentChunk, Image.Image]]]:
+    ) -> ChunkResult:
         target_raw = path if path is not None else self.path
         if target_raw is None:
             raise ValueError("Provide a file path.")
@@ -125,15 +138,16 @@ class TabularChunker(BaseChunker):
         rels = self._detect_relationships(table_blocks) if self.resolve_foreign_keys else {}
 
         # Persist clean raw tables to DuckDB for Layer 2 computational queries (MCP tool)
-        persisted_keys: dict[str, str] = {}
+        persisted_tables: dict[str, _PersistedDuckDBTable] = {}
         if self.duckdb_path is not None and table_blocks:
-            persisted_keys = self._persist_to_duckdb(
+            persisted_tables = self._persist_to_duckdb(
                 source_slug=source_slug,
                 file_hash=file_hash,
                 table_blocks=table_blocks,
             )
 
         chunks: list[DocumentChunk] = []
+        tabular_tables: list[TabularTableMeta] = []
         asset_counter = 0
 
         for blk in blocks:
@@ -177,7 +191,8 @@ class TabularChunker(BaseChunker):
                 content_hash=file_hash,
                 asset_counter=asset_counter,
             )
-            asset_key = persisted_keys.get(blk.table_name)
+            persisted_info = persisted_tables.get(blk.table_name)
+            asset_key = persisted_info.asset_key if persisted_info is not None else None
             df = blk.df.copy()
             fks = rels.get(blk.table_name, {})
 
@@ -207,6 +222,40 @@ class TabularChunker(BaseChunker):
                     ),
                 )
             )
+
+            if persisted_info is not None:
+                relationships_meta: dict[str, Any] = {}
+                for fk_col, (parent_blk, pk_col) in fks.items():
+                    fk_sql_col = persisted_info.col_name_map.get(fk_col, fk_col)
+                    parent_info = persisted_tables.get(parent_blk.table_name)
+                    ref_table = (
+                        parent_info.sql_table
+                        if parent_info is not None
+                        else parent_blk.table_name
+                    )
+                    ref_col = (
+                        parent_info.col_name_map.get(pk_col, pk_col)
+                        if parent_info is not None
+                        else pk_col
+                    )
+                    relationships_meta[fk_sql_col] = {
+                        "references_table": ref_table,
+                        "references_sheet": parent_blk.sheet_name,
+                        "references_column": ref_col,
+                    }
+
+                tabular_tables.append(
+                    TabularTableMeta(
+                        chunk_id=parent_id,
+                        sheet_name=blk.sheet_name[:255] if blk.sheet_name else None,
+                        table_title=blk.title[:255] if blk.title else None,
+                        duckdb_table_name=persisted_info.sql_table,
+                        row_count=len(df),
+                        column_count=len(df.columns),
+                        columns_schema=persisted_info.columns_schema,
+                        relationships_meta=relationships_meta,
+                    )
+                )
 
             # Enrich child rows with parent display attributes via FK left-joins
             enriched_df = self._enrich_with_fks(df, fks)
@@ -253,7 +302,11 @@ class TabularChunker(BaseChunker):
             )
             chunks.extend(img_chunk for img_chunk, _ in image_pairs)
 
-        return chunks, image_pairs
+        return ChunkResult(
+            chunks=chunks,
+            image_assets=image_pairs,
+            tabular_tables=tabular_tables,
+        )
 
     # ------------------------------------------------------------------
     # Shared Helpers
@@ -763,13 +816,13 @@ class TabularChunker(BaseChunker):
         source_slug: str,
         file_hash: str,
         table_blocks: list[DetectedBlock],
-    ) -> dict[str, str]:
+    ) -> dict[str, _PersistedDuckDBTable]:
         if self.duckdb_path is None:
             return {}
 
         self.duckdb_path.parent.mkdir(parents=True, exist_ok=True)
         short_hash = re.sub(r"[^a-z0-9]", "", file_hash.lower())[:12]
-        persisted: dict[str, str] = {}
+        persisted: dict[str, _PersistedDuckDBTable] = {}
         con = duckdb.connect(str(self.duckdb_path))
         try:
             for blk in table_blocks:
@@ -781,14 +834,18 @@ class TabularChunker(BaseChunker):
                     if blk.table_name == source_slug
                     else f"{source_slug}__{blk.table_name}"
                 )
-                sql_table = f"{base_name}__{short_hash}" if short_hash else base_name
+                if short_hash:
+                    sql_table = f"{base_name[:240]}__{short_hash}"
+                else:
+                    sql_table = base_name[:255]
 
                 clean_df = blk.df.copy()
+                orig_cols = [str(c) for c in clean_df.columns]
                 # Deduplicate columns after slugifying so DuckDB never sees duplicate names
                 seen_sql_cols: dict[str, int] = {}
                 sql_cols: list[str] = []
-                for c in clean_df.columns:
-                    col_slug = self._slugify(str(c), fallback="col")
+                for c in orig_cols:
+                    col_slug = self._slugify(c, fallback="col")
                     if col_slug in seen_sql_cols:
                         seen_sql_cols[col_slug] += 1
                         sql_cols.append(f"{col_slug}_{seen_sql_cols[col_slug]}")
@@ -797,11 +854,27 @@ class TabularChunker(BaseChunker):
                         sql_cols.append(col_slug)
                 clean_df.columns = sql_cols
 
+                col_name_map = dict(zip(orig_cols, sql_cols))
+                columns_schema = [
+                    {
+                        "name": col_slug,
+                        "original_name": orig_col,
+                        "dtype": str(clean_df[col_slug].dtype),
+                        "nullable": bool(clean_df[col_slug].isna().any()),
+                    }
+                    for orig_col, col_slug in zip(orig_cols, sql_cols)
+                ]
+
                 safe_table = sql_table.replace('"', '""')
                 con.register("_tmp_df", clean_df)
                 con.execute(f'CREATE OR REPLACE TABLE "{safe_table}" AS SELECT * FROM _tmp_df')
                 con.unregister("_tmp_df")
-                persisted[blk.table_name] = f"duckdb://{self.duckdb_path.as_posix()}#{sql_table}"
+                persisted[blk.table_name] = _PersistedDuckDBTable(
+                    asset_key=f"duckdb://{self.duckdb_path.as_posix()}#{sql_table}",
+                    sql_table=sql_table,
+                    columns_schema=columns_schema,
+                    col_name_map=col_name_map,
+                )
         finally:
             con.close()
         return persisted

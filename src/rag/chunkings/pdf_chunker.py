@@ -16,7 +16,12 @@ from llama_index.node_parser.docling import DoclingNodeParser
 from llama_index.readers.docling import DoclingReader
 from PIL import Image
 from rag.chunkings.base import BaseChunker, ImageTask
-from rag.chunkings.schema import AssetMetadata, DocumentChunk, DocumentMetadata
+from rag.chunkings.schema import (
+    AssetMetadata,
+    ChunkResult,
+    DocumentChunk,
+    DocumentMetadata,
+)
 
 _TABLE_LABELS = {DocItemLabel.TABLE.value}
 _IMAGE_LABELS = {DocItemLabel.PICTURE.value, DocItemLabel.CHART.value}
@@ -65,22 +70,21 @@ class PDFChunker(BaseChunker):
         source: str | None = None,
         content_hash: str | None = None,
     ) -> list[DocumentChunk]:
-        chunks, _ = self.chunk_with_images(
+        return self.chunk_with_assets(
             document_id=document_id,
             path=path,
             source=source,
             content_hash=content_hash,
-        )
-        return chunks
+        ).chunks
 
 
-    def chunk_with_images(
+    def chunk_with_assets(
         self,
         document_id: UUID,
         path: Path | str | None = None,
         source: str | None = None,
         content_hash: str | None = None,
-    ) -> tuple[list[DocumentChunk], list[tuple[DocumentChunk, Image.Image]]]:
+    ) -> ChunkResult:
         target_path = (
             path
             if path is not None
@@ -128,7 +132,7 @@ class PDFChunker(BaseChunker):
                 )
                 chunks.extend(img_chunk for img_chunk, _ in image_pairs)
 
-        return chunks, image_pairs
+        return ChunkResult(chunks=chunks, image_assets=image_pairs)
 
 
     def _node_to_chunk(
