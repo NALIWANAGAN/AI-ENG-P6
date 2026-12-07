@@ -2,14 +2,17 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import httpx
+import numpy as np
 import pytest
-from llama_index.core.schema import NodeRelationship, TextNode
+from types import SimpleNamespace
+from llama_index.core.schema import MetadataMode, NodeRelationship, TextNode
 from llama_index.vector_stores.qdrant import QdrantVectorStore
 from qdrant_client.http.models import PayloadSchemaType
 from tenacity import wait_none
 
 from rag.chunkings.schema import AssetMetadata, DocumentChunk, DocumentMetadata
 from core.settings import settings
+import rag.embeddings.document_vector_store as dvs_module
 from rag.embeddings.document_vector_store import DocumentVectorStore
 from rag.embeddings.schema import EmbeddedChunk
 
@@ -60,6 +63,22 @@ def make_embedded_chunk(
     return EmbeddedChunk(chunk=chunk, vectors=vectors or [0.1, 0.2, 0.3])
 
 
+@pytest.fixture(autouse=True)
+def stub_fastembed_sparse_model(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """Stub FastEmbed SparseTextEmbedding so unit tests stay offline and fast."""
+    fake_model = MagicMock()
+    fake_model.embed.side_effect = lambda texts: [
+        SimpleNamespace(indices=np.array([1, 2]), values=np.array([1.5, 0.8]))
+        for _ in texts
+    ]
+    fake_model.query_embed.side_effect = lambda texts: [
+        SimpleNamespace(indices=np.array([1, 2]), values=np.array([1.0, 1.0]))
+        for _ in texts
+    ]
+    monkeypatch.setattr(dvs_module, "_get_sparse_model", lambda _name: fake_model)
+    return fake_model
+
+
 @pytest.fixture
 def vector_store_wrapper(
     mock_qdrant_client: MagicMock, monkeypatch: pytest.MonkeyPatch
@@ -75,11 +94,16 @@ def vector_store_wrapper(
 # ---------------------------------------------------------------------------
 
 
-def test_init_defaults_and_custom_configuration(mock_qdrant_client: MagicMock) -> None:
+def test_init_defaults_and_custom_configuration(
+    mock_qdrant_client: MagicMock, stub_fastembed_sparse_model: MagicMock
+) -> None:
     default_store = DocumentVectorStore(vector_name="dense")
     assert default_store.collection_name == f"{settings.APP_NAME}_prototype"
     assert default_store.vector_store.collection_name == f"{settings.APP_NAME}_prototype"
     assert default_store.vector_store.dense_vector_name == "dense"
+    assert default_store.vector_store.sparse_vector_name == "bm25"
+    assert default_store.vector_store.enable_hybrid is True
+    assert default_store.vector_store.fastembed_sparse_model == "Qdrant/bm25"
     assert default_store.vector_store.text_key == "content"
     assert default_store.vector_store._aclient is mock_qdrant_client
     assert default_store.payload_indexes == [
@@ -89,14 +113,28 @@ def test_init_defaults_and_custom_configuration(mock_qdrant_client: MagicMock) -
     ]
     assert default_store.vector_store._payload_indexes == default_store.payload_indexes
 
+    # Verify doc encoder uses embed() and query encoder uses query_embed() (plus empty-list safety)
+    assert default_store.vector_store._sparse_doc_fn is not None
+    assert default_store.vector_store._sparse_query_fn is not None
+    assert default_store.vector_store._sparse_doc_fn([]) == ([], [])
+    assert default_store.vector_store._sparse_query_fn([]) == ([], [])
+    doc_idx, doc_val = default_store.vector_store._sparse_doc_fn(["hello world"])
+    qry_idx, qry_val = default_store.vector_store._sparse_query_fn(["hello world"])
+    assert doc_idx == [[1, 2]] and doc_val == [[1.5, 0.8]]
+    assert qry_idx == [[1, 2]] and qry_val == [[1.0, 1.0]]
+    stub_fastembed_sparse_model.embed.assert_called_once_with(["hello world"])
+    stub_fastembed_sparse_model.query_embed.assert_called_once_with(["hello world"])
+
     custom_store = DocumentVectorStore(
         vector_name="text_dense",
         collection_name="custom_collection",
         text_key="body",
+        sparse_vector_name="lexical",
     )
     assert custom_store.collection_name == "custom_collection"
     assert custom_store.vector_store.collection_name == "custom_collection"
     assert custom_store.vector_store.dense_vector_name == "text_dense"
+    assert custom_store.vector_store.sparse_vector_name == "lexical"
     assert custom_store.vector_store.text_key == "body"
 
 
@@ -127,6 +165,13 @@ def test_to_node_minimal_text_chunk(vector_store_wrapper: DocumentVectorStore) -
     assert node.relationships[NodeRelationship.SOURCE].node_id == str(
         emb.chunk.document_id
     )
+    # BM25 embed content keeps section `path` + text, and excludes noisy IDs/URLs/hashes
+    bm25_text = node.get_content(metadata_mode=MetadataMode.EMBED)
+    assert "Results > Table 1" in bm25_text
+    assert "Body content" in bm25_text
+    assert "abcdef123456" not in bm25_text
+    assert "docs/report.pdf" not in bm25_text
+    assert str(emb.chunk.document_id) not in bm25_text
 
 
 def test_to_node_maps_asset_metadata_and_relationships(

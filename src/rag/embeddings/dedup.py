@@ -40,7 +40,7 @@ class Deduplication:
     def __init__(
         self,
         collection_name: str = f"{settings.APP_NAME}_prototype",
-        vector_name: str | None = None,
+        vector_name: str | None = "dense",
         similarity_threshold: float = 80.0,
         sample_size: int = 8,
     ):

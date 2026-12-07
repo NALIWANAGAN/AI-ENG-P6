@@ -64,7 +64,7 @@ def make_scored_point(
 def test_init_defaults_and_custom_params() -> None:
     default = Deduplication()
     assert default.collection_name == f"{settings.APP_NAME}_prototype"
-    assert default.vector_name is None
+    assert default.vector_name == "dense"
     assert default.similarity_threshold == 80.0
     assert default.sample_size == 8
 
