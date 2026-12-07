@@ -321,3 +321,39 @@ class TestDocumentEmbedderCall:
 
         with pytest.raises(RuntimeError, match="Unexpected provider error"):
             await embedder([make_chunk(embed_text="boom")])
+
+
+# ---------------------------------------------------------------------------
+# embed_query
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+class TestDocumentEmbedderEmbedQuery:
+    async def test_happy_embed_query_returns_single_vector(
+        self, patched_embedder_model: MagicMock
+    ) -> None:
+        patched_embedder_model.embeddings.create.return_value = make_embed_response(
+            [[0.25, 0.75]]
+        )
+        embedder = DocumentEmbedder(model_name="test-embed", dimensions=2)
+
+        vec = await embedder.embed_query("what is hybrid rag?")
+
+        assert vec == [0.25, 0.75]
+        patched_embedder_model.embeddings.create.assert_awaited_once_with(
+            input=["what is hybrid rag?"],
+            encoding_format="float",
+            dimensions=2,
+            model="test-embed",
+        )
+
+    @pytest.mark.parametrize("empty_return", [[], None])
+    async def test_sad_embed_query_raises_when_no_vectors_returned(
+        self, monkeypatch: pytest.MonkeyPatch, empty_return: list | None
+    ) -> None:
+        embedder = DocumentEmbedder()
+        monkeypatch.setattr(embedder, "_embed", AsyncMock(return_value=empty_return))
+
+        with pytest.raises(ValueError, match="no vector embeddings"):
+            await embedder.embed_query("empty response")

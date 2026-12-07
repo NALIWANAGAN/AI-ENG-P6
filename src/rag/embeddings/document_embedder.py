@@ -94,3 +94,12 @@ class DocumentEmbedder:
             return []
         
         return [item for group in nested for item in group]
+
+
+    async def embed_query(self, query: str) -> list[float]:
+        """Wrapper to call priv self._embed in other module."""
+        vectors = await self._embed(texts=[query])
+        if not vectors:
+            raise ValueError("Returned no vector embeddings for the query.")
+        return vectors[0]
+    
