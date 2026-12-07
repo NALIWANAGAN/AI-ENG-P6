@@ -64,6 +64,10 @@ Document and asset metadata are persisted in **PostgreSQL**, maintaining the rel
 
 Finally, the generated document chunks are passed to the configured **Text Embedding Model**, which transforms each chunk into a numerical vector representation. These embeddings are stored in the **Vector Database**, enabling semantic similarity search and retrieval during subsequent RAG operations.
 
+### Read the Full Documentation
+- **[Chunking Pipeline](docs/pipeline/chunking-pipeline.md)**
+- **[Embedding Pipeline](docs/pipeline//embedding-pipeline.md)**
+
 ---
 
 ## 3. Infrastructure Environment Agnostic
