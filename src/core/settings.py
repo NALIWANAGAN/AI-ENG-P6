@@ -28,6 +28,11 @@ class Settings(BaseSettings):
     EMBEDDING_MODEL_API_KEY: SecretStr | None = SecretStr("provide_a_value")
     EMBEDDING_MODEL_NAME: str = "qwen/qwen3-embedding-8b"
     
+    RERANKER_MODEL_PROVIDER_URL: str = "https://openrouter.ai/api/v1/rerank"
+    RERANKER_PROVIDER: str = "cohere"
+    RERANKER_MODEL_API_KEY: SecretStr | None = None 
+    RERANKER_MODEL_MODEL_NAME: str = "nvidia/nemotron-3.5-rerank-8b:free"
+    
     DUCKDB_NAME: str = "tabular_store.duckdb"
     
     # QDrant db
