@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     RERANKER_PROVIDER: str = "cohere"
     RERANKER_MODEL_API_KEY: SecretStr | None = None 
     RERANKER_MODEL_MODEL_NAME: str = "nvidia/nemotron-3.5-rerank-8b:free"
+    RERANKER_MIN_SCORE: float = 0.30
+    RERANKER_RELATIVE_RATIO: float = 0.50
     
     DUCKDB_NAME: str = "tabular_store.duckdb"
     

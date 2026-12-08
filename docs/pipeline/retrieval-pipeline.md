@@ -7,8 +7,9 @@ flowchart LR
     Q["User Query"] --> E["1. Dual Query Encoding\n(Dense + BM25)"]
     E --> H["2. Hybrid Search & Weighted RRF\n(Qdrant Prefetch, top 20)"]
     H --> R["3. Cross-Encoder Reranking\n(Path + Content Scoring)"]
-    R --> P["4. Dynamic Top-K Pruning\n(Floor + Drop-off + Token Budget)"]
-    R -. "API Failure\n(after retries)" .-> F["5. RRF Fallback\n(max_k + Token Budget)"]
+    R --> N["4. Two-Anchor Score Normalization\n(Universal 0.0-1.0 Scale)"]
+    N --> P["5. Dynamic Top-K Pruning\n(Floor + Drop-off + Token Budget)"]
+    R -. "API Failure\n(after retries)" .-> F["6. RRF Fallback\n(max_k + Token Budget)"]
     P --> Out["Final Grounded Chunks"]
     F --> Out
 ```
@@ -54,23 +55,58 @@ Hybrid search is optimized for **recall** (not missing relevant chunks), so it i
 
 ---
 
-## 4. Dynamic Top-K Pruning
+## 4. Model-Agnostic Score Normalization (Two-Anchor Calibration)
 
-**Source:** `src/rag/retriever/document_reranker.py`
+**Source:** `src/rag/retriever/calibration.py`, `src/rag/retriever/document_reranker.py`, `src/core/settings.py`, `src/main.py`
+
+### The Problem
+Different reranker models produce relevance scores on completely different numerical scales—for example, Cohere `rerank-v3.5` scores strong matches near `0.80–0.99`, other rerankers compress strong matches into `0.10–0.16` (or `0.00NN`), and raw cross-encoders emit unbounded negative/positive logits (`-6.0` to `+4.0`). A fixed cutoff like `min_score = 0.30` breaks whenever you switch models, dropping even exact matches on lower-scale models.
+
+Naive per-query scaling (such as multiplying each query by `10^d` based on leading zeros) fails too: an off-topic query scoring `0.0080` gets boosted `×100` to `0.80`, surpassing a real match at `0.16` (`×1`).
+
+### The Solution
+Instead of recalibrating thresholds manually for each model, the system measures the active reranker's true **positive ceiling** and **negative floor** once at startup (cached in memory per model name, with a lazy fallback for notebooks and scripts):
+
+- **Probe Query:** `"Who is Natsuki Subaru?"`
+- **Positive Anchor (`pos_anchor`):** A short paragraph directly describing Natsuki Subaru (*Re:Zero*).
+- **Negative Anchor (`neg_anchor`):** A completely unrelated invoice paragraph.
+
+Every raw score $s$ returned on real user queries is then projected onto a universal **`[0.0, 1.0]`** ground-truth scale:
+
+             ⎛     s - neg\_anchor                 ⎞
+    ŝ = clip ⎜─────────────────────────,  0.0,  1.0⎟
+             ⎝pos\_anchor - neg\_anchor            ⎠
+
+### Scale Comparison Across Reranker Models
+
+| Reranker Model Output Scale | `neg_anchor` | `pos_anchor` | Off-Topic Score → ŝ | Direct Hit → ŝ |
+| --- | --- | --- | --- | --- |
+| **Compressed scale (`0.0NNN–0.1N`)** | `~0.022` | `~0.160` | `0.023` → **`0.01`** (dropped) | `0.103–0.161` → **`0.59–1.00`** (kept) |
+| **Very small scale (`0.00NN`)** | `0.0010` | `0.0080` | `0.0012` → **`0.03`** (dropped) | `0.0060` → **`0.71`** (kept) |
+| **Cohere `rerank-v3.5` (`0.0–1.0`)** | `0.01` | `0.95` | `0.02` → **`0.01`** (dropped) | `0.85` → **`0.89`** (kept) |
+| **Raw-logit model (`-6.0` to `+4.0`)** | `-6.0` | `+4.0` | `-5.8` → **`0.02`** (dropped) | `+2.5` → **`0.85`** (kept) |
+
+This keeps `RERANKER_MIN_SCORE` (`0.30`) and `RERANKER_RELATIVE_RATIO` (`0.50`) fixed and reliable regardless of which reranker provider or model is configured. If the calibration probe ever fails or returns degenerate anchors (`pos_anchor <= neg_anchor`), normalization is bypassed safely without blocking startup or retrieval.
+
+---
+
+## 5. Dynamic Top-K Pruning
+
+**Source:** `src/rag/retriever/document_reranker.py`, `src/core/settings.py`
 
 Passing a fixed number of chunks to the LLM is inefficient: narrow fact lookups may only need 1–2 chunks, while small corpora (< 30 chunks) become bloated if a fixed `top_k` forces unrelated chunks into the prompt.
 
-Instead of a hardcoded count, the reranker trims sorted candidates dynamically using three layered rules (stopping early as soon as any cutoff triggers):
+Instead of a hardcoded count, the reranker trims normalized, descending-sorted candidates dynamically using three layered rules (stopping early as soon as any cutoff triggers):
 
 | Rule | Default | Purpose |
 | --- | --- | --- |
-| **Minimum Relevance Floor** | `0.30` | Drops off-topic chunks completely. If even the top match scores below `0.30`, zero chunks are returned to reduce hallucinations. |
-| **Relative Drop-Off** | `50%` of top score | Adapts per query by cutting off sharp relevance cliffs (e.g., if the top match scores `0.90`, chunks below `0.45` are discarded). |
+| **Minimum Relevance Floor** | `0.30` (`RERANKER_MIN_SCORE`) | Drops off-topic chunks completely. If even the top match scores below `0.30`, zero chunks are returned to reduce hallucinations. |
+| **Relative Drop-Off** | `50%` (`RERANKER_RELATIVE_RATIO`) | Adapts per query by cutting off sharp relevance cliffs (e.g., if the top match scores `0.90`, chunks below `0.45` are discarded). |
 | **Token Budget & Upper Cap** | `3,000` tokens / `max_k=8` | Keeps prompt context focused regardless of chunk length, while always preserving at least the `#1` qualifying chunk even if it exceeds the token budget alone. |
 
 ---
 
-## 5. Resilient Fallback to RRF Ranking
+## 6. Resilient Fallback to RRF Ranking
 
 **Source:** `src/rag/retriever/document_reranker.py`, `src/clients/reranker_client.py`
 

@@ -15,6 +15,7 @@ import pytest
 from tenacity import wait_none
 
 from rag.chunkings.schema import AssetMetadata
+from rag.retriever.calibration import RerankerAnchors
 import rag.retriever.document_reranker as reranker_mod
 from rag.retriever.document_reranker import DocumentReranker
 from rag.retriever.schema import RetrievedChunk
@@ -63,9 +64,10 @@ def make_rerank_response(items: list[tuple[int, float]]) -> SimpleNamespace:
 
 @pytest.fixture
 def mock_reranker_client(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
-    """Replace reranker_client with an offline AsyncMock and disable retry sleep."""
+    """Replace reranker_client and calibrate_reranker with offline mocks and disable retry sleep."""
     mock = AsyncMock()
     monkeypatch.setattr(reranker_mod, "reranker_client", mock)
+    monkeypatch.setattr(reranker_mod, "calibrate_reranker", AsyncMock(return_value=None))
     monkeypatch.setattr(DocumentReranker._call_reranker.retry, "wait", wait_none())
     return mock
 
@@ -156,6 +158,37 @@ class TestDocumentRerankerRerank:
 
         mock_reranker_client.return_value = SimpleNamespace(results=None)
         assert await reranker.rerank("query", [c1]) == []
+
+    async def test_happy_normalizes_compressed_model_scores_using_calibrated_anchors(
+        self,
+        reranker: DocumentReranker,
+        mock_reranker_client: AsyncMock,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # Simulate a low-magnitude reranker (neg=0.022, pos=0.160) with fixed defaults (min=0.30, ratio=0.50)
+        monkeypatch.setattr(
+            reranker_mod,
+            "calibrate_reranker",
+            AsyncMock(return_value=RerankerAnchors(neg_anchor=0.022, pos_anchor=0.160)),
+        )
+        c_best = make_chunk(content="Sanity Studio serves as the CMS")
+        c_good = make_chunk(content="Sanity Studio is the control panel")
+        c_tangential = make_chunk(content="Sanity CDN caches images")
+        c_off = make_chunk(content="Unrelated footer note")
+
+        mock_reranker_client.return_value = make_rerank_response(
+            [(0, 0.1608), (1, 0.1034), (2, 0.0897), (3, 0.0230)]
+        )
+
+        results = await reranker.rerank(
+            "What is Sanity Studio?",
+            [c_best, c_good, c_tangential, c_off],
+        )
+
+        # c_best -> 1.00, c_good -> 0.59 (passes >= 0.50), c_tangential -> 0.491 (< 0.50), c_off -> 0.007 (< 0.30)
+        assert [r.chunk_id for r in results] == [c_best.chunk_id, c_good.chunk_id]
+        assert results[0].score == pytest.approx(1.0)
+        assert 0.55 < results[1].score < 0.65
 
 
 # ---------------------------------------------------------------------------

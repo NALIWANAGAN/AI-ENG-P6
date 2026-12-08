@@ -17,6 +17,8 @@ from tenacity import (
 import tiktoken
 
 from clients.reranker_client import reranker_client
+from core.settings import settings
+from rag.retriever.calibration import calibrate_reranker, normalize_score
 from rag.retriever.schema import RetrievedChunk
 
 logger = logging.getLogger(__name__)
@@ -35,6 +37,13 @@ _RETRYABLE_ERRORS = (
 
 
 class DocumentReranker:
+    def __init__(
+        self,
+        min_score: float = settings.RERANKER_MIN_SCORE,
+        relative_ratio: float = settings.RERANKER_RELATIVE_RATIO,
+    ):
+        self.min_score = min_score
+        self.relative_ratio = relative_ratio
 
     async def rerank(
         self,
@@ -99,15 +108,13 @@ class DocumentReranker:
         if not documents:
             return []
 
-        min_score = 0.30
-        relative_ratio = 0.50
-        min_relative_score = documents[0].score * relative_ratio
+        min_relative_score = documents[0].score * self.relative_ratio
         top_documents: list[RetrievedChunk] = []
         content_token = 0
 
         for doc in documents:
             if apply_score_threshold and (
-                doc.score < min_score or doc.score < min_relative_score
+                doc.score < self.min_score or doc.score < min_relative_score
             ):
                 break
 
@@ -135,6 +142,7 @@ class DocumentReranker:
         doc_texts: list[str],
         valid_chunks: list[RetrievedChunk],
     ) -> list[RetrievedChunk]:
+        anchors = await calibrate_reranker()
         response = await reranker_client(
             query=query,
             documents=doc_texts,
@@ -144,9 +152,10 @@ class DocumentReranker:
         for item in response.results or []:
             idx = item["index"]
             if 0 <= idx < len(valid_chunks):
+                raw_score = float(item["relevance_score"])
                 reranked.append(
                     valid_chunks[idx].model_copy(
-                        update={"score": float(item["relevance_score"])}
+                        update={"score": normalize_score(raw_score, anchors)}
                     )
                 )
 
