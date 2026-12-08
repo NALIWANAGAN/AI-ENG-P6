@@ -7,7 +7,7 @@ from database.s3_service import S3StorageService
 from rag.chunkings.schema import AssetMetadata, TabularTableMeta
 from rag.ingestion_pipeline.model import TabularTable
 from rag.retriever.asset_hydrator import AssetHydrator
-from rag.retriever.repository import RetrieverRepository
+from rag.retrieval_pipeline.repository import RetrieverRepository
 from rag.retriever.schema import RetrievedChunk
 
 

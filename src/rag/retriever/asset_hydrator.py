@@ -6,14 +6,15 @@ from core.settings import settings
 from database.s3_service import S3StorageService
 from rag.chunkings.schema import TabularTableMeta
 from rag.ingestion_pipeline.model import TabularTable
-from rag.retriever.repository import RetrieverRepository
+from rag.retrieval_pipeline.repository import RetrieverRepository
 from rag.retriever.schema import RetrievedChunk
 
 logger = logging.getLogger(__name__)
 
 
 class AssetHydrator:
-    """Deterministically hydrate final reranked chunks with presigned S3 image URLs and Postgres DuckDB table schemas (zero N+1 queries).
+    """Deterministically hydrate final reranked chunks with presigned S3 image URLs 
+    and Postgres DuckDB table schemas (zero N+1 queries).
     """
 
     def __init__(

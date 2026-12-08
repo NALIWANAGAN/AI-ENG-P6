@@ -14,6 +14,7 @@ class RetrieverRepository:
         table_names: list[str],
         document_ids: list[UUID] | None = None 
     ) -> list[TabularTable]:
+        """Batch-fetch TabularTable metadata rows matching DuckDB table names."""
         if not table_names:
             return []
         
