@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     LLM_API_KEY: SecretStr | None = SecretStr("provide_a_value")
     VLM_MODEL_NAME: str = "nvidia/nemotron-3.5-super-vl:free"
     
+    ROUTER_MODEL_NAME: str = "Xenova/bart-large-mnli"
+    ROUTER_ONNX_FILE: str = "onnx/model_int8.onnx"
+    ROUTER_MIN_CONFIDENCE: float = 0.30
+    
     EMBEDDING_MODEL_PROVIDER_URL: str = "https://openrouter.ai/api/v1"
     EMBEDDING_MODEL_API_KEY: SecretStr | None = SecretStr("provide_a_value")
     EMBEDDING_MODEL_NAME: str = "qwen/qwen3-embedding-8b"
