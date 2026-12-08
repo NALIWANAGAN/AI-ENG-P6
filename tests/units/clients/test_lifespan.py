@@ -32,6 +32,9 @@ class TestAppLifespan:
             main_module, "DocumentVectorStore", FakeDocumentVectorStore
         )
         monkeypatch.setattr(main_module, "init_s3_client", record("init_s3"))
+        monkeypatch.setattr(
+            main_module, "calibrate_reranker", record("calibrate_reranker")
+        )
         monkeypatch.setattr(main_module, "close_s3_connection", record("close_s3"))
         monkeypatch.setattr(
             main_module, "close_qdrant_connection", record("close_qdrant")
@@ -53,6 +56,7 @@ class TestAppLifespan:
                 "vector_store_init:dense",
                 "ensure_payload_indexes",
                 "init_s3",
+                "calibrate_reranker",
             ]
 
         assert events == [
@@ -61,6 +65,7 @@ class TestAppLifespan:
             "vector_store_init:dense",
             "ensure_payload_indexes",
             "init_s3",
+            "calibrate_reranker",
             "close_s3",
             "close_qdrant",
             "close_postgres",
@@ -158,6 +163,9 @@ class TestAppLifespan:
             main_module, "DocumentVectorStore", FakeDocumentVectorStore
         )
         monkeypatch.setattr(main_module, "init_s3_client", record("init_s3"))
+        monkeypatch.setattr(
+            main_module, "calibrate_reranker", record("calibrate_reranker")
+        )
         monkeypatch.setattr(main_module, "close_s3_connection", record("close_s3"))
         monkeypatch.setattr(
             main_module, "close_qdrant_connection", fail_qdrant_close
@@ -180,6 +188,7 @@ class TestAppLifespan:
             "init_qdrant",
             "ensure_payload_indexes",
             "init_s3",
+            "calibrate_reranker",
             "close_s3",
             "close_qdrant_fail",
             "close_postgres",

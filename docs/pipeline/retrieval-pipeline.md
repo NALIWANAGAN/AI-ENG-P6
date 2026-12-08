@@ -112,6 +112,6 @@ Instead of a hardcoded count, the reranker trims normalized, descending-sorted c
 
 External reranker APIs can experience transient timeouts, rate limits, or outages. To keep retrieval dependable:
 
-1. **Automatic Retries:** Transient network and provider errors (`Timeout`, `RateLimitError`, `APIConnectionError`, `ServiceUnavailableError`, `InternalServerError`) are retried up to 4 times with exponential backoff.
+1. **Automatic Retries:** Provider-specific timeouts, network errors, rate limits (`429`), and server failures (`408`/`5xx`) are normalized at the client boundary (`src/clients/reranker_client.py`) into `RerankerTransientError` and retried up to 4 times with exponential backoff, while permanent client errors (`400`/`401`/`403`/`404`) fail fast without wasting retries.
 2. **Graceful RRF Fallback:** If retries are exhausted or a non-retryable error occurs, the pipeline logs the failure and falls back to the original hybrid RRF ordering.
 3. **Score-Aware Pruning on Fallback:** Because Qdrant RRF scores (`~0.015–0.032` at `k=60`) are much smaller than cross-encoder scores, fallback mode disables the `0.30` relevance floor while still enforcing `max_k` and `token_budget`—ensuring retrieval returns bounded, ranked results instead of an empty list.

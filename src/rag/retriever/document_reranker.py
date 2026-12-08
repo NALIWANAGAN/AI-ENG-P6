@@ -1,13 +1,5 @@
 import logging
 
-import httpx
-from litellm.exceptions import (
-    APIConnectionError,
-    InternalServerError,
-    RateLimitError,
-    ServiceUnavailableError,
-    Timeout,
-)
 from tenacity import (
     retry,
     retry_if_exception_type,
@@ -16,24 +8,13 @@ from tenacity import (
 )
 import tiktoken
 
-from clients.reranker_client import reranker_client
+from clients.reranker_client import RerankerTransientError, reranker_client
 from core.settings import settings
 from rag.retriever.calibration import calibrate_reranker, normalize_score
 from rag.retriever.schema import RetrievedChunk
 
 logger = logging.getLogger(__name__)
 encoding = tiktoken.get_encoding("cl100k_base")
-
-_RETRYABLE_ERRORS = (
-    Timeout,
-    APIConnectionError,
-    RateLimitError,
-    ServiceUnavailableError,
-    InternalServerError,
-    httpx.TimeoutException,
-    httpx.NetworkError,
-    ConnectionError,
-)
 
 
 class DocumentReranker:
@@ -131,7 +112,7 @@ class DocumentReranker:
 
 
     @retry(
-        retry=retry_if_exception_type(_RETRYABLE_ERRORS),
+        retry=retry_if_exception_type(RerankerTransientError),
         stop=stop_after_attempt(4),
         wait=wait_exponential(multiplier=1, min=2, max=10),
         reraise=True,

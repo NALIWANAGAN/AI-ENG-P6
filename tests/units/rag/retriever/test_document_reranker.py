@@ -2,18 +2,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
-import httpx
-from litellm.exceptions import (
-    APIConnectionError,
-    AuthenticationError,
-    InternalServerError,
-    RateLimitError,
-    ServiceUnavailableError,
-    Timeout,
-)
 import pytest
 from tenacity import wait_none
 
+from clients.reranker_client import RerankerTransientError
 from rag.chunkings.schema import AssetMetadata
 from rag.retriever.calibration import RerankerAnchors
 import rag.retriever.document_reranker as reranker_mod
@@ -198,27 +190,15 @@ class TestDocumentRerankerRerank:
 
 @pytest.mark.anyio
 class TestDocumentRerankerRetriesAndFallback:
-    @pytest.mark.parametrize(
-        "transient_exc",
-        [
-            Timeout("timeout", model="cohere/rerank-v3.5", llm_provider="cohere"),
-            APIConnectionError("conn err", llm_provider="cohere", model="cohere/rerank-v3.5"),
-            RateLimitError("429", llm_provider="cohere", model="cohere/rerank-v3.5"),
-            ServiceUnavailableError("503", llm_provider="cohere", model="cohere/rerank-v3.5"),
-            InternalServerError("500", llm_provider="cohere", model="cohere/rerank-v3.5"),
-            httpx.TimeoutException("read timeout"),
-        ],
-    )
     async def test_happy_retries_transient_errors_and_recovers(
         self,
         reranker: DocumentReranker,
         mock_reranker_client: AsyncMock,
-        transient_exc: Exception,
     ) -> None:
         c1 = make_chunk(content="Recovered chunk")
         mock_reranker_client.side_effect = [
-            transient_exc,
-            transient_exc,
+            RerankerTransientError("Connection timed out"),
+            RerankerTransientError("429 Too Many Requests"),
             make_rerank_response([(0, 0.91)]),
         ]
 
@@ -233,9 +213,7 @@ class TestDocumentRerankerRetriesAndFallback:
         reranker: DocumentReranker,
         mock_reranker_client: AsyncMock,
     ) -> None:
-        mock_reranker_client.side_effect = RateLimitError(
-            "429", llm_provider="cohere", model="cohere/rerank-v3.5"
-        )
+        mock_reranker_client.side_effect = RerankerTransientError("503 Service Unavailable")
         # Typical RRF scores (k=60) are ~0.015-0.032 (well below min_score=0.30)
         chunks = [
             make_chunk(content=f"RRF chunk {i}", score=0.032 - i * 0.002)
@@ -253,9 +231,7 @@ class TestDocumentRerankerRetriesAndFallback:
         reranker: DocumentReranker,
         mock_reranker_client: AsyncMock,
     ) -> None:
-        mock_reranker_client.side_effect = AuthenticationError(
-            "invalid api key", llm_provider="cohere", model="cohere/rerank-v3.5"
-        )
+        mock_reranker_client.side_effect = PermissionError("401 invalid api key")
         c1 = make_chunk(content="Fallback doc", score=0.028)
 
         results = await reranker.rerank("query", [c1])
