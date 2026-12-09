@@ -5,11 +5,15 @@ logging.basicConfig(level=settings.LOG_LEVEL)
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 from fastapi import FastAPI
+
+# import clients
 from clients.embedder_client import close_embedder_connection
 from clients.openai_client import close_model_connection
 from clients.postgres_client import close_postgres_connection, init_postgres_client
 from clients.qdrant_client import close_qdrant_connection, init_qdrant_client
 from clients.s3_client import close_s3_connection, init_s3_client
+from clients.redis_client import init_redis_client, close_redis_connection
+
 from rag.embeddings.document_vector_store import DocumentVectorStore
 from rag.retriever.calibration import calibrate_reranker
 
@@ -54,6 +58,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                     anchors.neg_anchor,
                     anchors.pos_anchor,
                 )
+                
+            await init_redis_client()
+            logger.info(" Startup -> Redis initialized successfully.")
+        
         except Exception:
             logger.exception("Failed during application startup.")
             raise
@@ -67,6 +75,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             ("Postgres", close_postgres_connection),
             ("Embedder", close_embedder_connection),
             ("OpenAI", close_model_connection),
+            ("Redis", close_redis_connection),
         ):
             try:
                 await closer()
