@@ -16,14 +16,12 @@ from clients.redis_client import redis_client
 from database.s3_service import S3StorageService
 from mcp_server.context import get_request_scope
 from mcp_server.schema import ToolRequestScope
-from mcp_server.router.single_step import (
-    DuckDBSQLGuardrail,
-    MemoryGuardrail,
-    RetrievalGuardrail,
-    VisionGuardrail,
-)
 
 if TYPE_CHECKING:
+    from mcp_server.router.single_step.memory_guardrail import MemoryGuardrail
+    from mcp_server.router.single_step.retrieval_guardrail import RetrievalGuardrail
+    from mcp_server.router.single_step.sql_guardrail import DuckDBSQLGuardrail
+    from mcp_server.router.single_step.vision_guardrail import VisionGuardrail
     from rag.retriever.document_reranker import DocumentReranker
     from rag.retriever.document_retriever import DocumentRetriever
 
@@ -99,23 +97,31 @@ def get_tool_request_scope() -> ToolRequestScope | None:
 # ===========================================================================================
 
 
-def get_sql_guardrail() -> DuckDBSQLGuardrail:
+def get_sql_guardrail() -> "DuckDBSQLGuardrail":
     """Shared stateless DuckDB read-only SQL guardrail."""
+    from mcp_server.router.single_step.sql_guardrail import DuckDBSQLGuardrail
+
     return DuckDBSQLGuardrail(max_rows=100, max_query_length=4000)
 
 
-def get_vision_guardrail() -> VisionGuardrail:
+def get_vision_guardrail() -> "VisionGuardrail":
     """Shared stateless S3 image inspection guardrail."""
+    from mcp_server.router.single_step.vision_guardrail import VisionGuardrail
+
     return VisionGuardrail(max_question_length=1000)
 
 
-def get_retrieval_guardrail() -> RetrievalGuardrail:
+def get_retrieval_guardrail() -> "RetrievalGuardrail":
     """Shared stateless retrieval expansion guardrail."""
+    from mcp_server.router.single_step.retrieval_guardrail import RetrievalGuardrail
+
     return RetrievalGuardrail(max_query_length=500, max_top_k=6)
 
 
-def get_memory_guardrail() -> MemoryGuardrail:
+def get_memory_guardrail() -> "MemoryGuardrail":
     """Shared stateless thread-isolated turn lookup guardrail."""
+    from mcp_server.router.single_step.memory_guardrail import MemoryGuardrail
+
     return MemoryGuardrail(max_turns=3, max_id_length=128)
 
 

@@ -4,6 +4,8 @@ from mcp_server.router.single_step.retrieval_guardrail import (
     RetrievalGuardrail,
 )
 from mcp_server.router.single_step.schema import (
+    DuckDBQueryResponse,
+    SQLValidationResult,
     ValidatedExpandParams,
     ValidatedSearchParams,
     ValidatedTurnLookup,
@@ -11,15 +13,23 @@ from mcp_server.router.single_step.schema import (
 )
 from mcp_server.router.single_step.sql_guardrail import DuckDBSQLGuardrail
 from mcp_server.router.single_step.vision_guardrail import VisionGuardrail
+from mcp_server.router.single_step.repository import SingleStepRepository
+from mcp_server.router.single_step.service import SingleStepService
+from mcp_server.router.single_step.tools import single_step_mcp
 
 __all__ = [
     "ALLOWED_CHUNK_TYPES",
+    "DuckDBQueryResponse",
     "DuckDBSQLGuardrail",
     "MemoryGuardrail",
     "RetrievalGuardrail",
+    "SQLValidationResult",
+    "SingleStepRepository",
+    "SingleStepService",
     "ValidatedExpandParams",
     "ValidatedSearchParams",
     "ValidatedTurnLookup",
     "ValidatedVisionParams",
     "VisionGuardrail",
+    "single_step_mcp",
 ]
