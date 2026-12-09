@@ -1,6 +1,5 @@
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING
+from types import TracebackType
+from typing import TYPE_CHECKING, Generic, TypeVar
 
 import duckdb
 from openai import AsyncOpenAI
@@ -25,83 +24,132 @@ if TYPE_CHECKING:
     from rag.retriever.document_reranker import DocumentReranker
     from rag.retriever.document_retriever import DocumentRetriever
 
+T = TypeVar("T")
+
+
+class _AsyncValueContext(Generic[T]):
+    """Async context manager yielding a pre-built value without entering/closing it."""
+
+    def __init__(self, value: T) -> None:
+        self._value = value
+
+    async def __aenter__(self) -> T:
+        return self._value
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        return None
+
+
+class _DBSessionContext:
+    """Per-call async SQLAlchemy session context manager with rollback on error."""
+
+    def __init__(self, *, required: bool) -> None:
+        self._required = required
+        self._session_cm = None
+        self._session: AsyncSession | None = None
+
+    async def __aenter__(self) -> AsyncSession | None:
+        factory = postgres_session()
+        if factory is None:
+            if self._required:
+                raise RuntimeError(
+                    "PostgreSQL session factory is not initialized. Call init_postgres_client() first."
+                )
+            return None
+        self._session_cm = factory()
+        self._session = await self._session_cm.__aenter__()
+        return self._session
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        if self._session is not None and exc_type is not None:
+            await self._session.rollback()
+        if self._session_cm is not None:
+            await self._session_cm.__aexit__(exc_type, exc, tb)
+            self._session_cm = None
+            self._session = None
+
+
+class _DuckDBCursorContext:
+    """Per-call read-only DuckDB cursor context manager backed by the shared singleton."""
+
+    def __init__(self) -> None:
+        self._cursor: duckdb.DuckDBPyConnection | None = None
+
+    async def __aenter__(self) -> duckdb.DuckDBPyConnection:
+        conn = duckdb_client()
+        if conn is None:
+            raise RuntimeError(
+                "DuckDB client is not initialized. Call init_duckdb_client() first."
+            )
+        cursor = conn.cursor()
+        cursor.execute("BEGIN TRANSACTION READ ONLY")
+        self._cursor = cursor
+        return cursor
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        cursor = self._cursor
+        self._cursor = None
+        if cursor is not None:
+            try:
+                cursor.execute("ROLLBACK")
+            except duckdb.Error:
+                pass
+            cursor.close()
+
 
 # ===========================================================================================
 # PER-CALL DEPENDENCIES (use with fastmcp.dependencies.Depends)
 # ===========================================================================================
 
 
-@asynccontextmanager
-async def get_db_session() -> AsyncIterator[AsyncSession]:
+def get_db_session() -> _DBSessionContext:
     """Provide a per-call async SQLAlchemy session backed by the shared Postgres pool."""
-    factory = postgres_session()
-    if factory is None:
-        raise RuntimeError(
-            "PostgreSQL session factory is not initialized. Call init_postgres_client() first."
-        )
-    async with factory() as session:
-        try:
-            yield session
-        except Exception:
-            await session.rollback()
-            raise
+    return _DBSessionContext(required=True)
 
 
-@asynccontextmanager
-async def get_optional_db_session() -> AsyncIterator[AsyncSession | None]:
+def get_optional_db_session() -> _DBSessionContext:
     """Yield a Postgres session when initialized, or None for offline/non-tabular hydration."""
-    factory = postgres_session()
-    if factory is None:
-        yield None
-        return
-    async with factory() as session:
-        try:
-            yield session
-        except Exception:
-            await session.rollback()
-            raise
+    return _DBSessionContext(required=False)
 
 
-@asynccontextmanager
-async def get_duckdb_conn() -> AsyncIterator[duckdb.DuckDBPyConnection]:
+def get_duckdb_conn() -> _DuckDBCursorContext:
     """Provide a per-call read-only DuckDB cursor backed by the shared DuckDB singleton."""
-    conn = duckdb_client()
-    if conn is None:
-        raise RuntimeError(
-            "DuckDB client is not initialized. Call init_duckdb_client() first."
-        )
-    cursor = conn.cursor()
-    cursor.execute("BEGIN TRANSACTION READ ONLY")
-    try:
-        yield cursor
-    finally:
-        try:
-            cursor.execute("ROLLBACK")
-        except duckdb.Error:
-            pass
-        cursor.close()
+    return _DuckDBCursorContext()
 
 
-@asynccontextmanager
-async def get_redis_client() -> AsyncIterator[AsyncRedis]:
+def get_redis_client() -> _AsyncValueContext[AsyncRedis]:
     """Yield the initialized shared AsyncRedis client without entering its own context manager."""
     client = redis_client()
     if client is None:
         raise RuntimeError(
             "Redis client is not initialized. Call init_redis_client() first."
         )
-    yield client
+    return _AsyncValueContext(client)
 
 
-@asynccontextmanager
-async def get_qdrant_client() -> AsyncIterator[AsyncQdrantClient]:
+def get_qdrant_client() -> _AsyncValueContext[AsyncQdrantClient]:
     """Yield the initialized shared AsyncQdrantClient without entering its own context manager."""
     client = qdrant_client()
     if client is None:
         raise RuntimeError(
             "Qdrant client is not initialized. Call init_qdrant_client() first."
         )
-    yield client
+    return _AsyncValueContext(client)
 
 
 def get_tool_request_scope() -> ToolRequestScope | None:
@@ -147,23 +195,20 @@ def get_s3_service() -> S3StorageService:
     return S3StorageService()
 
 
-@asynccontextmanager
-async def get_document_retriever() -> AsyncIterator["DocumentRetriever"]:
+def get_document_retriever() -> "_AsyncValueContext[DocumentRetriever]":
     """Shared Hybrid DocumentRetriever (avoids reloading FastEmbed BM25 per call)."""
     from rag.retriever.document_retriever import DocumentRetriever
 
-    yield DocumentRetriever()
+    return _AsyncValueContext(DocumentRetriever())
 
 
-@asynccontextmanager
-async def get_document_reranker() -> AsyncIterator["DocumentReranker"]:
+def get_document_reranker() -> "_AsyncValueContext[DocumentReranker]":
     """Shared Two-Anchor calibrated DocumentReranker."""
     from rag.retriever.document_reranker import DocumentReranker
 
-    yield DocumentReranker()
+    return _AsyncValueContext(DocumentReranker())
 
 
-@asynccontextmanager
-async def get_vlm_client() -> AsyncIterator[AsyncOpenAI]:
+def get_vlm_client() -> _AsyncValueContext[AsyncOpenAI]:
     """Shared OpenAI-compatible async client used for VLM image inspection."""
-    yield openai_client_module.model_client
+    return _AsyncValueContext(openai_client_module.model_client)
