@@ -1,4 +1,4 @@
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Iterator
 from contextlib import asynccontextmanager
 import os
 from pathlib import Path
@@ -7,11 +7,13 @@ from unittest.mock import AsyncMock, MagicMock
 
 from alembic import command as alembic_command
 from alembic.config import Config as AlembicConfig
+import duckdb
 import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
+import clients.duckdb_client as duckdb_module
 import clients.embedder_client as embedder_module
 import clients.openai_client as openai_module
 import clients.postgres_client as postgres_module
@@ -281,3 +283,16 @@ def mock_s3_client(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     monkeypatch.setattr(s3_module, "_s3_client_ctx", mock_ctx)
     monkeypatch.setattr(s3_module, "_s3_client", mock_client)
     return mock_client
+
+
+@pytest.fixture
+def mock_duckdb_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[duckdb.DuckDBPyConnection]:
+    """Unit test fixture: replaces the module-level DuckDB singleton with an isolated in-memory DB."""
+    conn = duckdb.connect(":memory:")
+    monkeypatch.setattr(duckdb_module, "_duckdb_conn", conn)
+    try:
+        yield conn
+    finally:
+        conn.close()

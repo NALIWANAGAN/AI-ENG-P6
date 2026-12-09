@@ -35,6 +35,12 @@ class TestAppLifespan:
         monkeypatch.setattr(
             main_module, "calibrate_reranker", record("calibrate_reranker")
         )
+        monkeypatch.setattr(
+            main_module, "init_redis_client", record("init_redis")
+        )
+        monkeypatch.setattr(
+            main_module, "init_duckdb_client", record("init_duckdb")
+        )
         monkeypatch.setattr(main_module, "close_s3_connection", record("close_s3"))
         monkeypatch.setattr(
             main_module, "close_qdrant_connection", record("close_qdrant")
@@ -48,6 +54,12 @@ class TestAppLifespan:
         monkeypatch.setattr(
             main_module, "close_model_connection", record("close_openai")
         )
+        monkeypatch.setattr(
+            main_module, "close_redis_connection", record("close_redis")
+        )
+        monkeypatch.setattr(
+            main_module, "close_duckdb_connection", record("close_duckdb")
+        )
 
         async with main_module.lifespan(main_module.app):
             assert events == [
@@ -57,6 +69,8 @@ class TestAppLifespan:
                 "ensure_payload_indexes",
                 "init_s3",
                 "calibrate_reranker",
+                "init_redis",
+                "init_duckdb",
             ]
 
         assert events == [
@@ -66,11 +80,15 @@ class TestAppLifespan:
             "ensure_payload_indexes",
             "init_s3",
             "calibrate_reranker",
+            "init_redis",
+            "init_duckdb",
             "close_s3",
             "close_qdrant",
             "close_postgres",
             "close_embedder",
             "close_openai",
+            "close_redis",
+            "close_duckdb",
         ]
 
     async def test_sad_partial_startup_failure_closes_clients_and_reraises(
@@ -116,6 +134,12 @@ class TestAppLifespan:
         monkeypatch.setattr(
             main_module, "close_model_connection", record("close_openai")
         )
+        monkeypatch.setattr(
+            main_module, "close_redis_connection", record("close_redis")
+        )
+        monkeypatch.setattr(
+            main_module, "close_duckdb_connection", record("close_duckdb")
+        )
 
         with pytest.raises(RuntimeError, match="MinIO offline"):
             async with main_module.lifespan(main_module.app):
@@ -131,6 +155,8 @@ class TestAppLifespan:
             "close_postgres",
             "close_embedder",
             "close_openai",
+            "close_redis",
+            "close_duckdb",
         ]
 
     async def test_edge_shutdown_continues_closing_remaining_clients_on_error(
@@ -166,6 +192,12 @@ class TestAppLifespan:
         monkeypatch.setattr(
             main_module, "calibrate_reranker", record("calibrate_reranker")
         )
+        monkeypatch.setattr(
+            main_module, "init_redis_client", record("init_redis")
+        )
+        monkeypatch.setattr(
+            main_module, "init_duckdb_client", record("init_duckdb")
+        )
         monkeypatch.setattr(main_module, "close_s3_connection", record("close_s3"))
         monkeypatch.setattr(
             main_module, "close_qdrant_connection", fail_qdrant_close
@@ -179,6 +211,12 @@ class TestAppLifespan:
         monkeypatch.setattr(
             main_module, "close_model_connection", record("close_openai")
         )
+        monkeypatch.setattr(
+            main_module, "close_redis_connection", record("close_redis")
+        )
+        monkeypatch.setattr(
+            main_module, "close_duckdb_connection", record("close_duckdb")
+        )
 
         async with main_module.lifespan(main_module.app):
             pass
@@ -189,11 +227,15 @@ class TestAppLifespan:
             "ensure_payload_indexes",
             "init_s3",
             "calibrate_reranker",
+            "init_redis",
+            "init_duckdb",
             "close_s3",
             "close_qdrant_fail",
             "close_postgres",
             "close_embedder",
             "close_openai",
+            "close_redis",
+            "close_duckdb",
         ]
 
 
