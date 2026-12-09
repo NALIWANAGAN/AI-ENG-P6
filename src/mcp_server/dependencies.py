@@ -15,7 +15,7 @@ from clients.qdrant_client import qdrant_client
 from clients.redis_client import redis_client
 from database.s3_service import S3StorageService
 from mcp_server.context import ToolRequestScope, get_request_scope
-from mcp_server.router.single_step.guardrails import (
+from mcp_server.router.single_step import (
     DuckDBSQLGuardrail,
     MemoryGuardrail,
     RetrievalGuardrail,

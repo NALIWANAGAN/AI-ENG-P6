@@ -1,7 +1,7 @@
 import pytest
 
 from mcp_server.exceptions import GuardrailError
-from mcp_server.router.single_step.guardrails import DuckDBSQLGuardrail
+from mcp_server.router.single_step import DuckDBSQLGuardrail
 
 
 @pytest.fixture
