@@ -21,7 +21,8 @@ from rag.retriever.calibration import calibrate_reranker
 # import models
 from rag.ingestion_pipeline import *
 
-# import routers
+# import routers & MCP server
+from mcp_server.server import mcp_http_app
 from rag.ingestion_pipeline.router import router as ingestion_router 
 
 logger = logging.getLogger(__name__)
@@ -70,7 +71,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             logger.exception("Failed during application startup.")
             raise
 
-        yield
+        async with mcp_http_app.lifespan(app):
+            logger.info(" Startup -> FastMCP server initialized successfully.")
+            yield
     finally:
         logger.info(" Shutting down %s clients...", settings.APP_NAME)
         for name, closer in (
@@ -105,5 +108,6 @@ app = FastAPI(
 )
 
 
-# mount module routers
+# mount module routers & MCP server
 app.include_router(ingestion_router)
+app.mount("/mcp", mcp_http_app)

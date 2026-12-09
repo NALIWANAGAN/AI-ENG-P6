@@ -57,8 +57,21 @@ class TestAppLifespan:
         monkeypatch.setattr(
             main_module, "close_redis_connection", record("close_redis")
         )
+        class FakeMCPLifespan:
+            def __call__(self, app):
+                return self
+
+            async def __aenter__(self) -> None:
+                events.append("mcp_lifespan_enter")
+
+            async def __aexit__(self, exc_type, exc, tb) -> None:
+                events.append("mcp_lifespan_exit")
+
         monkeypatch.setattr(
             main_module, "close_duckdb_connection", record("close_duckdb")
+        )
+        monkeypatch.setattr(
+            main_module, "mcp_http_app", type("FakeMCPApp", (), {"lifespan": FakeMCPLifespan()})()
         )
 
         async with main_module.lifespan(main_module.app):
@@ -71,6 +84,7 @@ class TestAppLifespan:
                 "calibrate_reranker",
                 "init_redis",
                 "init_duckdb",
+                "mcp_lifespan_enter",
             ]
 
         assert events == [
@@ -82,6 +96,8 @@ class TestAppLifespan:
             "calibrate_reranker",
             "init_redis",
             "init_duckdb",
+            "mcp_lifespan_enter",
+            "mcp_lifespan_exit",
             "close_s3",
             "close_qdrant",
             "close_postgres",
@@ -214,8 +230,21 @@ class TestAppLifespan:
         monkeypatch.setattr(
             main_module, "close_redis_connection", record("close_redis")
         )
+        class FakeMCPLifespan:
+            def __call__(self, app):
+                return self
+
+            async def __aenter__(self) -> None:
+                events.append("mcp_lifespan_enter")
+
+            async def __aexit__(self, exc_type, exc, tb) -> None:
+                events.append("mcp_lifespan_exit")
+
         monkeypatch.setattr(
             main_module, "close_duckdb_connection", record("close_duckdb")
+        )
+        monkeypatch.setattr(
+            main_module, "mcp_http_app", type("FakeMCPApp", (), {"lifespan": FakeMCPLifespan()})()
         )
 
         async with main_module.lifespan(main_module.app):
@@ -229,6 +258,8 @@ class TestAppLifespan:
             "calibrate_reranker",
             "init_redis",
             "init_duckdb",
+            "mcp_lifespan_enter",
+            "mcp_lifespan_exit",
             "close_s3",
             "close_qdrant_fail",
             "close_postgres",
@@ -241,3 +272,7 @@ class TestAppLifespan:
 
 def test_app_wires_lifespan_context() -> None:
     assert main_module.app.router.lifespan_context is not None
+
+
+def test_app_mounts_mcp_server_route() -> None:
+    assert any(getattr(route, "path", None) == "/mcp" for route in main_module.app.routes)
