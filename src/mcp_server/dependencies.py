@@ -9,7 +9,7 @@ from redis.asyncio import Redis as AsyncRedis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clients.duckdb_client import duckdb_client
-from clients.openai_client import model_client
+import clients.openai_client as openai_client_module
 from clients.postgres_client import postgres_session
 from clients.qdrant_client import qdrant_client
 from clients.redis_client import redis_client
@@ -166,4 +166,4 @@ async def get_document_reranker() -> AsyncIterator["DocumentReranker"]:
 @asynccontextmanager
 async def get_vlm_client() -> AsyncIterator[AsyncOpenAI]:
     """Shared OpenAI-compatible async client used for VLM image inspection."""
-    yield model_client
+    yield openai_client_module.model_client

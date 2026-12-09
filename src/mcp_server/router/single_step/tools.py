@@ -7,6 +7,7 @@ from pydantic import Field
 from mcp_server.router.single_step.schema import (
     DuckDBQueryResponse,
     ExpandContextResponse,
+    InspectImageResponse,
     InspectPrevTurnsResponse,
     SearchChunksResponse,
 )
@@ -16,6 +17,7 @@ from mcp_server.router.single_step.service import (
     get_expand_context_service,
     get_memory_service,
     get_search_chunks_service,
+    get_vision_service,
 )
 
 single_step_mcp = FastMCP("single-step-tools")
@@ -148,4 +150,32 @@ async def inspect_prev_turns_tool(
     return await service.inspect_prev_turns(
         turn_ids=turn_ids,
         thread_id=thread_id,
+    )
+
+
+@single_step_mcp.tool(
+    version="0.1",
+    title="Inspect Image Asset",
+    name="inspect_image",
+    description=(
+        "Re-inspect an ingested S3 figure, chart, or diagram with a vision model "
+        "when the text caption is insufficient or needs closer visual verification."
+    ),
+    output_schema=InspectImageResponse.model_json_schema(),
+    tags={"single_step", "multi_step", "agentic"},
+)
+async def inspect_image_tool(
+    asset_key: Annotated[
+        str,
+        Field(description="S3 asset URI (s3://bucket/object_key) from a retrieved image chunk."),
+    ],
+    question: Annotated[
+        str,
+        Field(description="Specific visual question to verify or extract from the image."),
+    ],
+    service: SingleStepService = Depends(get_vision_service),
+) -> InspectImageResponse:
+    return await service.inspect_image(
+        asset_key=asset_key,
+        question=question,
     )

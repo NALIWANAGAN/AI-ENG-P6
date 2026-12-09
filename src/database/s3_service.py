@@ -21,6 +21,18 @@ class S3StorageService:
         )
         return f"s3://{settings.S3_BUCKET_NAME}/{object_key}"
 
+
+    async def download_bytes(self, object_key: str) -> tuple[bytes, str | None]:
+        """Download raw object bytes and optional Content-Type directly from S3."""
+        response = await s3_client().get_object(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=object_key,
+        )
+        body = await response["Body"].read()
+        content_type = response.get("ContentType")
+        return body, content_type
+
+
     async def get_file_byte_size(self, object_key: str) -> int | None:
         """
         Returns the object's size in bytes using a lightweight HEAD request.

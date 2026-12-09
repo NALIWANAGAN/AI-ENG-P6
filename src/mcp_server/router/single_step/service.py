@@ -5,10 +5,12 @@ from uuid import UUID
 
 import duckdb
 from fastmcp.dependencies import Depends, Shared
+from openai import AsyncOpenAI
 from qdrant_client import AsyncQdrantClient
 from redis.asyncio import Redis as AsyncRedis
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.settings import settings
 from database.s3_service import S3StorageService
 from mcp_server.dependencies import (
     get_document_reranker,
@@ -22,6 +24,8 @@ from mcp_server.dependencies import (
     get_s3_service,
     get_sql_guardrail,
     get_tool_request_scope,
+    get_vision_guardrail,
+    get_vlm_client,
 )
 from mcp_server.exceptions import GuardrailError
 from mcp_server.router.single_step.memory_guardrail import MemoryGuardrail
@@ -30,10 +34,12 @@ from mcp_server.router.single_step.retrieval_guardrail import RetrievalGuardrail
 from mcp_server.router.single_step.schema import (
     DuckDBQueryResponse,
     ExpandContextResponse,
+    InspectImageResponse,
     InspectPrevTurnsResponse,
     SearchChunksResponse,
 )
 from mcp_server.router.single_step.sql_guardrail import DuckDBSQLGuardrail
+from mcp_server.router.single_step.vision_guardrail import VisionGuardrail
 from mcp_server.schema import ToolRequestScope
 
 if TYPE_CHECKING:
@@ -52,12 +58,14 @@ class SingleStepService:
         sql_guardrail: DuckDBSQLGuardrail | None = None,
         retrieval_guardrail: RetrievalGuardrail | None = None,
         memory_guardrail: MemoryGuardrail | None = None,
+        vision_guardrail: VisionGuardrail | None = None,
         scope: ToolRequestScope | None = None,
     ):
         self._repo = repo
         self._sql_guardrail = sql_guardrail
         self._retrieval_guardrail = retrieval_guardrail
         self._memory_guardrail = memory_guardrail
+        self._vision_guardrail = vision_guardrail
         self._scope = scope
 
     # ------------------------------------------------------------------
@@ -232,6 +240,38 @@ class SingleStepService:
             missing_turn_ids=missing,
         )
 
+    # ------------------------------------------------------------------
+    # Tool 5: inspect_image
+    # ------------------------------------------------------------------
+
+    async def inspect_image(
+        self,
+        asset_key: str,
+        question: str,
+    ) -> InspectImageResponse:
+        """Validate image asset scope, fetch/sign from S3, and inspect with the VLM."""
+        guardrail = self._vision_guardrail or VisionGuardrail()
+        params = guardrail.validate(
+            asset_key=asset_key,
+            question=question,
+            scope=self._scope,
+        )
+
+        image_source = await self._repo.resolve_image_for_vlm(params.object_key)
+        model_name = settings.VLM_MODEL_NAME
+        analysis = await self._repo.analyze_image_with_vlm(
+            image_url=image_source,
+            question=params.question,
+            model_name=model_name,
+        )
+
+        return InspectImageResponse(
+            asset_key=params.asset_key,
+            question=params.question,
+            analysis=analysis,
+            model_name=model_name,
+        )
+
 
 # ===========================================================================================
 # PER-TOOL FASTMCP DI FACTORIES (inject only the exact resources each tool needs)
@@ -297,5 +337,20 @@ def get_memory_service(
     return SingleStepService(
         repo=repo,
         memory_guardrail=memory_guardrail,
+        scope=scope,
+    )
+
+
+def get_vision_service(
+    s3_service: S3StorageService = Shared(get_s3_service),
+    vlm_client: AsyncOpenAI = Shared(get_vlm_client),
+    vision_guardrail: VisionGuardrail = Shared(get_vision_guardrail),
+    scope: ToolRequestScope | None = Depends(get_tool_request_scope),
+) -> SingleStepService:
+    """DI provider wiring SingleStepService for VLM inspection of S3 image assets."""
+    repo = SingleStepRepository(s3_service=s3_service, vlm_client=vlm_client)
+    return SingleStepService(
+        repo=repo,
+        vision_guardrail=vision_guardrail,
         scope=scope,
     )

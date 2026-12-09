@@ -3,6 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from core.settings import settings
 from rag.retriever.schema import RetrievedChunk
 
 
@@ -174,4 +175,25 @@ class InspectPrevTurnsResponse(BaseModel):
     missing_turn_ids: list[str] = Field(
         default_factory=list,
         description="Requested turn IDs not found in memory.",
+    )
+
+
+# ===========================================================================================
+# VISION TOOL MODELS
+# ===========================================================================================
+class InspectImageResponse(BaseModel):
+    """Visual analysis produced by inspecting an ingested S3 image asset with a VLM."""
+
+    asset_key: str = Field(
+        description="S3 asset URI (s3://bucket/object_key) that was inspected.",
+    )
+    question: str = Field(
+        description="Visual inspection question answered by the vision model.",
+    )
+    analysis: str = Field(
+        description="Grounded visual findings observed directly in the image.",
+    )
+    model_name: str = Field(
+        default=settings.VLM_MODEL_NAME,
+        description="Vision-language model used to inspect the image.",
     )

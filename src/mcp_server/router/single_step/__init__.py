@@ -7,6 +7,7 @@ from mcp_server.router.single_step.retrieval_guardrail import (
 from mcp_server.router.single_step.schema import (
     DuckDBQueryResponse,
     ExpandContextResponse,
+    InspectImageResponse,
     InspectPrevTurnsResponse,
     SQLValidationResult,
     SearchChunksResponse,
@@ -26,6 +27,7 @@ __all__ = [
     "DuckDBQueryResponse",
     "DuckDBSQLGuardrail",
     "ExpandContextResponse",
+    "InspectImageResponse",
     "InspectPrevTurnsResponse",
     "MemoryGuardrail",
     "RetrievalGuardrail",

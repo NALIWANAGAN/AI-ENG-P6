@@ -1,14 +1,30 @@
+import base64
 from datetime import date, datetime, time
 from decimal import Decimal
 import json
 import logging
+import mimetypes
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
 from uuid import UUID
 
 import duckdb
+from openai import (
+    APIConnectionError,
+    APITimeoutError,
+    AsyncOpenAI,
+    InternalServerError,
+    RateLimitError,
+)
 from qdrant_client import AsyncQdrantClient
 from redis.asyncio import Redis as AsyncRedis
 from sqlalchemy.ext.asyncio import AsyncSession
+from tenacity import (
+    retry,
+    retry_if_exception_type,
+    stop_after_attempt,
+    wait_random_exponential,
+)
 
 from core.settings import settings
 from database.s3_service import S3StorageService
@@ -25,6 +41,20 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _DEFAULT_COLLECTION_NAME = f"{settings.APP_NAME}_prototype"
+_MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB safety cap for inline VLM base64
+_LOCAL_S3_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "minio"})
+_VLM_SYSTEM_INSTRUCTION = (
+    "Inspect the provided image and answer the question strictly from what is "
+    "visibly present. Be concise and factual. Never guess or fabricate unreadable "
+    "text, numbers, or labels."
+)
+
+
+def _is_local_s3_endpoint(endpoint_url: str | None) -> bool:
+    if not endpoint_url:
+        return False
+    host = (urlparse(endpoint_url).hostname or "").lower()
+    return host in _LOCAL_S3_HOSTS
 
 
 def _serialize_cell(value: Any) -> Any:
@@ -92,6 +122,7 @@ class SingleStepRepository:
         retriever: "DocumentRetriever | None" = None,
         reranker: "DocumentReranker | None" = None,
         s3_service: S3StorageService | None = None,
+        vlm_client: AsyncOpenAI | None = None,
         collection_name: str | None = None,
     ):
         self._duckdb_cursor = duckdb_cursor
@@ -101,6 +132,7 @@ class SingleStepRepository:
         self._retriever = retriever
         self._reranker = reranker
         self._s3_service = s3_service
+        self._vlm_client = vlm_client
         self._collection_name = (
             collection_name
             or (getattr(retriever, "collection_name", None) if retriever else None)
@@ -253,3 +285,79 @@ class SingleStepRepository:
                     exc,
                 )
         return found
+
+    # ------------------------------------------------------------------
+    # S3 Image Resolution & VLM Analysis
+    # ------------------------------------------------------------------
+
+    async def resolve_image_for_vlm(self, object_key: str) -> str:
+        """Return an image URL or inline base64 data URI reachable by the VLM provider."""
+        if self._s3_service is None:
+            raise RuntimeError("S3StorageService was not provided to SingleStepRepository.")
+
+        use_inline_b64 = settings.RUNNING_LOCALLY or _is_local_s3_endpoint(
+            settings.S3_ENDPOINT_URL
+        )
+        if use_inline_b64:
+            raw_bytes, content_type = await self._s3_service.download_bytes(object_key)
+            if not raw_bytes:
+                raise ValueError(f"Image asset '{object_key}' is empty.")
+            if len(raw_bytes) > _MAX_IMAGE_BYTES:
+                raise ValueError(
+                    f"Image asset '{object_key}' exceeds maximum size of {_MAX_IMAGE_BYTES} bytes."
+                )
+            guessed_mime, _ = mimetypes.guess_type(object_key)
+            mime = (
+                content_type
+                if content_type and content_type.startswith("image/")
+                else (guessed_mime if guessed_mime and guessed_mime.startswith("image/") else "image/png")
+            )
+            b64 = base64.b64encode(raw_bytes).decode("ascii")
+            return f"data:{mime};base64,{b64}"
+
+        return await self._s3_service.generate_download_url(
+            object_key=object_key,
+            expires_in=min(settings.EXPIRES_IN, 300),
+        )
+
+    @retry(
+        retry=retry_if_exception_type(
+            (
+                APIConnectionError,
+                APITimeoutError,
+                RateLimitError,
+                InternalServerError,
+            )
+        ),
+        wait=wait_random_exponential(min=1, max=15),
+        stop=stop_after_attempt(3),
+        reraise=True,
+    )
+    async def analyze_image_with_vlm(
+        self,
+        image_url: str,
+        question: str,
+        model_name: str = settings.VLM_MODEL_NAME,
+    ) -> str:
+        """Send an image URL or data URI to the configured VLM for focused inspection."""
+        if self._vlm_client is None:
+            raise RuntimeError("VLM AsyncOpenAI client was not provided to SingleStepRepository.")
+
+        response = await self._vlm_client.chat.completions.create(
+            model=model_name,
+            temperature=0.0,
+            max_tokens=500,
+            timeout=30.0,
+            messages=[
+                {"role": "system", "content": _VLM_SYSTEM_INSTRUCTION},
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": question},
+                        {"type": "image_url", "image_url": {"url": image_url}},
+                    ],
+                },
+            ],
+        )
+        content = (response.choices[0].message.content or "").strip()
+        return content or "No readable visual details could be extracted from the image."
