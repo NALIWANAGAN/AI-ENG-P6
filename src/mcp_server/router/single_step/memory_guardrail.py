@@ -1,19 +1,10 @@
 import re
 
-from pydantic import BaseModel, Field
-
-from mcp_server.context import ToolRequestScope
 from mcp_server.exceptions import GuardrailError
+from mcp_server.router.single_step.schema import ValidatedTurnLookup
+from mcp_server.schema import ToolRequestScope
 
 _INVALID_KEY_CHARS_RE = re.compile(r"[\s*?\[\]:\x00-\x1f\x7f]")
-
-
-class ValidatedTurnLookup(BaseModel):
-    """Sanitized and thread-isolated turn lookup arguments."""
-
-    thread_id: str = Field(description="Enforced active conversation thread ID.")
-    turn_ids: list[str] = Field(description="Deduplicated, validated turn IDs to fetch.")
-
 
 class MemoryGuardrail:
     """Stateless validator enforcing thread isolation and turn lookup batch caps."""

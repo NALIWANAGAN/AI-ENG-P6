@@ -2,7 +2,8 @@ from uuid import uuid4
 
 import pytest
 
-from mcp_server.context import ToolRequestScope, get_request_scope, tool_request_scope
+from mcp_server.context import get_request_scope, tool_request_scope
+from mcp_server.schema import ToolRequestScope
 from rag.chunkings.schema import AssetMetadata
 from rag.retriever.schema import RetrievedChunk
 

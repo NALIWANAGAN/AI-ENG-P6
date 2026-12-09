@@ -1,19 +1,10 @@
 import re
 
-from pydantic import BaseModel, Field
-
-from mcp_server.context import ToolRequestScope
 from mcp_server.exceptions import GuardrailError
+from mcp_server.router.single_step.schema import ValidatedVisionParams
+from mcp_server.schema import ToolRequestScope
 
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
-
-
-class ValidatedVisionParams(BaseModel):
-    """Sanitized and scope-verified inputs for image inspection."""
-
-    asset_key: str = Field(description="Validated S3 asset URI (s3://bucket/object_key).")
-    object_key: str = Field(description="Extracted S3 object key within the bucket.")
-    question: str = Field(description="Cleaned visual inspection prompt.")
 
 
 class VisionGuardrail:
