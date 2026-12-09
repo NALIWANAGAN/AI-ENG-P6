@@ -1,0 +1,138 @@
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import duckdb
+from openai import AsyncOpenAI
+from qdrant_client import AsyncQdrantClient
+from redis.asyncio import Redis as AsyncRedis
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from clients.openai_client import model_client
+from clients.postgres_client import postgres_session
+from clients.qdrant_client import qdrant_client
+from clients.redis_client import redis_client
+from core.settings import settings
+from database.s3_service import S3StorageService
+from mcp_server.context import ToolRequestScope, get_request_scope
+from mcp_server.guardrails import (
+    DuckDBSQLGuardrail,
+    MemoryGuardrail,
+    RetrievalGuardrail,
+    VisionGuardrail,
+)
+
+if TYPE_CHECKING:
+    from rag.retriever.document_reranker import DocumentReranker
+    from rag.retriever.document_retriever import DocumentRetriever
+
+
+# ===========================================================================================
+# PER-CALL DEPENDENCIES (use with fastmcp.dependencies.Depends)
+# ===========================================================================================
+
+
+@asynccontextmanager
+async def get_db_session() -> AsyncIterator[AsyncSession]:
+    """Provide a per-call async SQLAlchemy session backed by the shared Postgres pool."""
+    factory = postgres_session()
+    if factory is None:
+        raise RuntimeError(
+            "PostgreSQL session factory is not initialized. Call init_postgres_client() first."
+        )
+    async with factory() as session:
+        try:
+            yield session
+        except Exception:
+            await session.rollback()
+            raise
+
+
+@contextmanager
+def get_duckdb_conn() -> Iterator[duckdb.DuckDBPyConnection]:
+    """Provide a per-call read-only DuckDB connection to the local tabular store."""
+    db_path = Path(settings.DUCKDB_NAME)
+    if not db_path.exists():
+        raise FileNotFoundError(
+            f"DuckDB tabular store not found at '{db_path}'. Ingest a tabular file first."
+        )
+    conn = duckdb.connect(str(db_path), read_only=True)
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def get_redis_client() -> AsyncRedis:
+    """Return the initialized shared AsyncRedis client."""
+    client = redis_client()
+    if client is None:
+        raise RuntimeError(
+            "Redis client is not initialized. Call init_redis_client() first."
+        )
+    return client
+
+
+def get_qdrant_client() -> AsyncQdrantClient:
+    """Return the initialized shared AsyncQdrantClient."""
+    client = qdrant_client()
+    if client is None:
+        raise RuntimeError(
+            "Qdrant client is not initialized. Call init_qdrant_client() first."
+        )
+    return client
+
+
+def get_tool_request_scope() -> ToolRequestScope | None:
+    """Return the active per-request security/deduplication scope if set."""
+    return get_request_scope()
+
+
+# ===========================================================================================
+# APP-SCOPED SINGLETON DEPENDENCIES (use with fastmcp.dependencies.Shared)
+# ===========================================================================================
+
+
+def get_sql_guardrail() -> DuckDBSQLGuardrail:
+    """Shared stateless DuckDB read-only SQL guardrail."""
+    return DuckDBSQLGuardrail(max_rows=100, max_query_length=4000)
+
+
+def get_vision_guardrail() -> VisionGuardrail:
+    """Shared stateless S3 image inspection guardrail."""
+    return VisionGuardrail(max_question_length=1000)
+
+
+def get_retrieval_guardrail() -> RetrievalGuardrail:
+    """Shared stateless retrieval expansion guardrail."""
+    return RetrievalGuardrail(max_query_length=500, max_top_k=6)
+
+
+def get_memory_guardrail() -> MemoryGuardrail:
+    """Shared stateless thread-isolated turn lookup guardrail."""
+    return MemoryGuardrail(max_turns=3, max_id_length=128)
+
+
+def get_s3_service() -> S3StorageService:
+    """Shared S3 storage helper backed by the initialized aioboto3 client."""
+    return S3StorageService()
+
+
+def get_document_retriever() -> "DocumentRetriever":
+    """Shared Hybrid DocumentRetriever (avoids reloading FastEmbed BM25 per call)."""
+    from rag.retriever.document_retriever import DocumentRetriever
+
+    return DocumentRetriever()
+
+
+def get_document_reranker() -> "DocumentReranker":
+    """Shared Two-Anchor calibrated DocumentReranker."""
+    from rag.retriever.document_reranker import DocumentReranker
+
+    return DocumentReranker()
+
+
+def get_vlm_client() -> AsyncOpenAI:
+    """Shared OpenAI-compatible async client used for VLM image inspection."""
+    return model_client
