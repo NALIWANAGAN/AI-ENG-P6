@@ -3,6 +3,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
 from core.settings import settings
+from uuid import UUID
+from rag.retriever.schema import RetrievedChunk
 
 
 class PipelineRoute(str, Enum):
@@ -10,54 +12,31 @@ class PipelineRoute(str, Enum):
     SINGLE_STEP = "single_step"
     MULTI_STEP = "multi_step"
     AGENTIC = "agentic"
+    
 
+class TurnPointer(BaseModel):
+    """Compact pointer to a semantically relevant past turn from conversation memory.
 
-class RoutingDecision(BaseModel):
-    route: PipelineRoute = Field(
-        default=PipelineRoute.SINGLE_STEP,
-        description="Target RAG pipeline route selected for the user query.",
+    Gives the model a 1-2 sentence preview alongside the turn_id so it can decide
+    whether the summary is already enough or whether to call `inspect_prev_turns`
+    for exact wording, numbers, or code from that turn.
+    """
+
+    turn_id: str = Field(
+        description="Unique turn identifier passed to inspect_prev_turns if full details are needed."
     )
-    confidence: float = Field(
-        default=0.55,
-        ge=0.0,
-        le=1.0,
-        description="Confidence score (from 0.0 to 1.0) of the model when deciding the route.",
+    summary: str = Field(
+        description="Compact 1-2 sentence summary of what happened in that past turn."
     )
-    reason: str | None = Field(
+    turn_index: int | None = Field(
         default=None,
-        description="1-sentence rationale explaining why this route was selected.",
+        ge=1,
+        description="Optional chronological turn number in the thread to help disambiguate recency.",
     )
-    needs_clarification: bool = Field(
-        default=False,
-        description="True when an agentic or ambiguous query likely needs a follow-up question to the user.",
+    score: float | None = Field(
+        default=None,
+        description="Optional semantic similarity score from Qdrant conversation_memory lookup.",
     )
-    fallback_used: bool = Field(
-        default=False,
-        description="True when a safety escalation or error fallback overrode the raw model output.",
-    )
-
-    @field_validator("route", mode="before")
-    @classmethod
-    def normalize_route(cls, value: Any) -> Any:
-        """Accept case/separator variations from small LLMs (e.g. 'SINGLE-STEP', 'SNAPSHOT')."""
-        if isinstance(value, str):
-            return value.strip().lower().replace("-", "_").replace(" ", "_")
-        return value
-
-    @field_validator("confidence", mode="before")
-    @classmethod
-    def clamp_confidence(cls, value: Any) -> Any:
-        """Clamp numeric confidence values into [0.0, 1.0] before range validation."""
-        if isinstance(value, bool):
-            return value
-        if isinstance(value, (int, float)):
-            return max(0.0, min(1.0, float(value)))
-        if isinstance(value, str):
-            try:
-                return max(0.0, min(1.0, float(value.strip())))
-            except ValueError:
-                return value
-        return value
 
 # ===========================================================================================
 # ROUTER PIPELINE MODELS
@@ -98,11 +77,95 @@ class SnapshotResponse(BaseModel):
     latency_ms: float = Field(description="Execution time in ms.")
 
 
+# ===========================================================================================
+# SINGLE STEP MODELS
+# ===========================================================================================
+class Citation(BaseModel):
+    """Lightweight grounding reference pointing back to a retrieved chunk."""
+    chunk_id: UUID = Field(description="Chunk ID that supported the answer.")
+    document_id: UUID | None = Field(default=None, description="Parent document ID.")
+    source: str | None = Field(default=None, description="Document source URI or filename.")
+    page: int | None = Field(default=None, description="Page or sheet number.")
+    path: str | None = Field(default=None, description="Section hierarchy path.")
+    chunk_type: str = Field(default="text", description="Chunk type: text | table | image | code.")
+    score: float | None = Field(default=None, description="Reranker or fusion score.")
 
 
+class ToolCallTrace(BaseModel):
+    """Minimal execution trace for a precision tool call made during single-step synthesis."""
+    tool_name: str = Field(description="MCP tool name invoked by the model.")
+    arguments: dict[str, Any] = Field(default_factory=dict, description="Arguments passed to the tool.")
+    success: bool = Field(description="Whether the tool call completed without error.")
+    latency_ms: float = Field(description="Tool execution time in milliseconds.")
+    error: str | None = Field(default=None, description="Error message if the tool call failed.")
 
 
+class SingleStepRequest(BaseModel):
+    """Input payload for the single-step grounded RAG + precision tools route."""
+    query: str = Field(description="User message to answer.")
+    thread_id: str | None = Field(
+        default=None,
+        description="Active conversation thread ID used to scope previous turn inspection.",
+    )
+    chunks: list[RetrievedChunk] = Field(
+        default_factory=list,
+        description="Hydrated, reranked document chunks passed into the route.",
+    )
+    conversation_summary: str | None = Field(
+        default=None,
+        description="Optional rolling summary of the conversation thread.",
+    )
+    prev_turn_summaries: list[str] = Field(
+        default_factory=list,
+        max_length=2,
+        description="Up to 2 previous summarized turns (oldest first).",
+    )
+    relevant_turns: list[TurnPointer] = Field(
+        default_factory=list,
+        max_length=5,
+        description="Compact pointers (turn_id + 1-2 sentence summary) to relevant past turns for on-demand inspection.",
+    )
+    document_ids: list[UUID] | None = Field(
+        default=None,
+        description="Optional document ID scope enforced when expanding/re-retrieving chunks.",
+    )
+    max_tool_calls: int = Field(
+        default=3,
+        ge=0,
+        le=5,
+        description="Maximum precision tool calls allowed before forcing final synthesis.",
+    )
+
+    @field_validator("query")
+    @classmethod
+    def clean_query(cls, q: str) -> str:
+        cleaned = q.strip()
+        if not cleaned:
+            raise ValueError("query must not be empty.")
+        return cleaned
 
 
-
-
+class SingleStepResponse(BaseModel):
+    """Grounded response produced by the single-step route."""
+    route: PipelineRoute = Field(
+        default=PipelineRoute.SINGLE_STEP,
+        description="Pipeline route that produced this response.",
+    )
+    model_answer: str = Field(description="Final grounded answer returned to the user.")
+    grounded: bool = Field(
+        default=True,
+        description="False when retrieved evidence was empty/weak and the model responded cautiously.",
+    )
+    citations: list[Citation] = Field(
+        default_factory=list,
+        description="Retrieved chunks that grounded the answer.",
+    )
+    tool_calls: list[ToolCallTrace] = Field(
+        default_factory=list,
+        description="Precision MCP tool calls executed during this turn.",
+    )
+    model_name: str = Field(
+        default=settings.MAIN_LLM_MODEL_NAME,
+        description="Main LLM model used for synthesis.",
+    )
+    latency_ms: float = Field(description="Total route execution time in milliseconds.")
