@@ -50,6 +50,24 @@ def test_tool_request_scope_resets_even_on_exception() -> None:
     assert get_request_scope() is None
 
 
+@pytest.mark.anyio
+async def test_tool_request_scope_supports_async_context_manager() -> None:
+    scope = ToolRequestScope(thread_id="thread-async")
+
+    async with tool_request_scope(scope) as active:
+        assert active is scope
+        assert get_request_scope() is scope
+
+    assert get_request_scope() is None
+
+    with pytest.raises(RuntimeError, match="async boom"):
+        async with tool_request_scope(scope):
+            assert get_request_scope() is scope
+            raise RuntimeError("async boom")
+
+    assert get_request_scope() is None
+
+
 def test_register_chunks_tracks_ids_and_only_s3_asset_keys() -> None:
     scope = ToolRequestScope()
     img_chunk = _make_chunk(asset_key="s3://bucket/docs/fig1.png", chunk_type="image")

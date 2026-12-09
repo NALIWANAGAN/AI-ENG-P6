@@ -3,7 +3,7 @@ import re
 from pydantic import BaseModel, Field
 
 from mcp_server.context import ToolRequestScope
-from mcp_server.guardrails.exceptions import GuardrailError
+from mcp_server.exceptions import GuardrailError
 
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 

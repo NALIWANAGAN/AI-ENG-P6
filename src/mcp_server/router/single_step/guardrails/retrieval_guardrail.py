@@ -3,7 +3,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from mcp_server.context import ToolRequestScope
-from mcp_server.guardrails.exceptions import GuardrailError
+from mcp_server.exceptions import GuardrailError
 
 ALLOWED_CHUNK_TYPES: frozenset[str] = frozenset({"text", "table", "image", "code"})
 

@@ -1,6 +1,6 @@
 import re
 
-from mcp_server.guardrails.exceptions import GuardrailError
+from mcp_server.exceptions import GuardrailError
 
 _COMMENT_RE = re.compile(r"(--|/\*|\*/)")
 _SINGLE_QUOTED_STR_RE = re.compile(r"'(?:''|[^'])*'")

@@ -1,7 +1,8 @@
 import pytest
 
 from mcp_server.context import ToolRequestScope
-from mcp_server.guardrails import GuardrailError, MemoryGuardrail
+from mcp_server.exceptions import GuardrailError
+from mcp_server.router.single_step.guardrails import MemoryGuardrail
 
 
 @pytest.fixture

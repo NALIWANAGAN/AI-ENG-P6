@@ -1,6 +1,5 @@
-from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager, contextmanager
-from pathlib import Path
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
 import duckdb
@@ -9,14 +8,14 @@ from qdrant_client import AsyncQdrantClient
 from redis.asyncio import Redis as AsyncRedis
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from clients.duckdb_client import duckdb_client
 from clients.openai_client import model_client
 from clients.postgres_client import postgres_session
 from clients.qdrant_client import qdrant_client
 from clients.redis_client import redis_client
-from core.settings import settings
 from database.s3_service import S3StorageService
 from mcp_server.context import ToolRequestScope, get_request_scope
-from mcp_server.guardrails import (
+from mcp_server.router.single_step.guardrails import (
     DuckDBSQLGuardrail,
     MemoryGuardrail,
     RetrievalGuardrail,
@@ -49,19 +48,24 @@ async def get_db_session() -> AsyncIterator[AsyncSession]:
             raise
 
 
-@contextmanager
-def get_duckdb_conn() -> Iterator[duckdb.DuckDBPyConnection]:
-    """Provide a per-call read-only DuckDB connection to the local tabular store."""
-    db_path = Path(settings.DUCKDB_NAME)
-    if not db_path.exists():
-        raise FileNotFoundError(
-            f"DuckDB tabular store not found at '{db_path}'. Ingest a tabular file first."
+@asynccontextmanager
+async def get_duckdb_conn() -> AsyncIterator[duckdb.DuckDBPyConnection]:
+    """Provide a per-call read-only DuckDB cursor backed by the shared DuckDB singleton."""
+    conn = duckdb_client()
+    if conn is None:
+        raise RuntimeError(
+            "DuckDB client is not initialized. Call init_duckdb_client() first."
         )
-    conn = duckdb.connect(str(db_path), read_only=True)
+    cursor = conn.cursor()
+    cursor.execute("BEGIN TRANSACTION READ ONLY")
     try:
-        yield conn
+        yield cursor
     finally:
-        conn.close()
+        try:
+            cursor.execute("ROLLBACK")
+        except duckdb.Error:
+            pass
+        cursor.close()
 
 
 def get_redis_client() -> AsyncRedis:

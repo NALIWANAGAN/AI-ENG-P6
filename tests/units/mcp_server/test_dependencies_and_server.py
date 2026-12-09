@@ -1,4 +1,3 @@
-from pathlib import Path
 from unittest.mock import AsyncMock
 
 import duckdb
@@ -8,7 +7,7 @@ from fastmcp.dependencies import Depends, Shared
 
 import mcp_server.dependencies as deps
 from mcp_server.context import ToolRequestScope, tool_request_scope
-from mcp_server.guardrails import DuckDBSQLGuardrail
+from mcp_server.router.single_step.guardrails import DuckDBSQLGuardrail
 from mcp_server.server import create_mcp_server, mcp_http_app, rag_mcp
 
 
@@ -44,30 +43,27 @@ class TestDependencies:
 
         fake_session.rollback.assert_awaited_once()
 
-    def test_get_duckdb_conn_opens_readonly_and_closes(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.anyio
+    async def test_get_duckdb_conn_provides_readonly_cursor_from_singleton(
+        self, mock_duckdb_client: duckdb.DuckDBPyConnection
     ) -> None:
-        db_file = tmp_path / "test_tabular.duckdb"
-        setup_conn = duckdb.connect(str(db_file))
-        setup_conn.execute("CREATE TABLE items (id INT, name VARCHAR)")
-        setup_conn.execute("INSERT INTO items VALUES (1, 'alpha')")
-        setup_conn.close()
+        mock_duckdb_client.execute("CREATE TABLE items (id INT, name VARCHAR)")
+        mock_duckdb_client.execute("INSERT INTO items VALUES (1, 'alpha')")
 
-        monkeypatch.setattr(deps.settings, "DUCKDB_NAME", str(db_file))
-
-        with deps.get_duckdb_conn() as conn:
-            rows = conn.execute("SELECT id, name FROM items").fetchall()
+        async with deps.get_duckdb_conn() as cursor:
+            rows = cursor.execute("SELECT id, name FROM items").fetchall()
             assert rows == [(1, "alpha")]
-            # Verify read-only enforcement
-            with pytest.raises(duckdb.InvalidInputException):
-                conn.execute("INSERT INTO items VALUES (2, 'beta')")
+            # Verify engine-level read-only transaction enforcement
+            with pytest.raises(duckdb.TransactionException):
+                cursor.execute("INSERT INTO items VALUES (2, 'beta')")
 
-    def test_get_duckdb_conn_raises_when_file_missing(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.anyio
+    async def test_get_duckdb_conn_raises_when_uninitialized(
+        self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(deps.settings, "DUCKDB_NAME", str(tmp_path / "missing.duckdb"))
-        with pytest.raises(FileNotFoundError, match="DuckDB tabular store not found"):
-            with deps.get_duckdb_conn():
+        monkeypatch.setattr(deps, "duckdb_client", lambda: None)
+        with pytest.raises(RuntimeError, match="DuckDB client is not initialized"):
+            async with deps.get_duckdb_conn():
                 pass
 
     def test_uninitialized_redis_and_qdrant_raise(

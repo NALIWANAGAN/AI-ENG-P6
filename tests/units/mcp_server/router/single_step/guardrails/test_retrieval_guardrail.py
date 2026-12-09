@@ -3,7 +3,8 @@ from uuid import uuid4
 import pytest
 
 from mcp_server.context import ToolRequestScope
-from mcp_server.guardrails import GuardrailError, RetrievalGuardrail
+from mcp_server.exceptions import GuardrailError
+from mcp_server.router.single_step.guardrails import RetrievalGuardrail
 
 
 @pytest.fixture
