@@ -3,12 +3,12 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from rag.retriever.schema import RetrievedChunk
+
 
 # ===========================================================================================
 # GUARDRAIL MODELS
 # ===========================================================================================
-
-
 class ValidatedTurnLookup(BaseModel):
     """Sanitized and thread-isolated turn lookup arguments."""
 
@@ -75,8 +75,6 @@ class SQLValidationResult(BaseModel):
 # ===========================================================================================
 # DUCKDB SQL TOOL MODELS
 # ===========================================================================================
-
-
 class DuckDBQueryResponse(BaseModel):
     """Structured result of a read-only DuckDB SQL query."""
 
@@ -99,4 +97,81 @@ class DuckDBQueryResponse(BaseModel):
     )
     executed_sql: str = Field(
         description="Validated read-only SQL statement executed against DuckDB.",
+    )
+
+
+# ===========================================================================================
+# RETRIEVAL TOOL MODELS
+# ===========================================================================================
+class ExpandContextResponse(BaseModel):
+    """Hydrated neighboring and parent chunks fetched around a target chunk."""
+
+    anchor_chunk_id: UUID = Field(
+        description="Target chunk ID around which context was expanded.",
+    )
+    chunks: list[RetrievedChunk] = Field(
+        default_factory=list,
+        description="Hydrated neighboring/parent chunks ordered as parent, prev, next.",
+    )
+    count: int = Field(
+        default=0,
+        ge=0,
+        description="Total number of neighboring chunks returned.",
+    )
+
+
+class SearchChunksResponse(BaseModel):
+    """Hydrated document chunks returned by a semantic re-retrieval search."""
+
+    query: str = Field(
+        description="Cleaned search query executed against the document store.",
+    )
+    chunks: list[RetrievedChunk] = Field(
+        default_factory=list,
+        description="Freshly retrieved, reranked, and hydrated document chunks.",
+    )
+    count: int = Field(
+        default=0,
+        ge=0,
+        description="Total number of chunks returned.",
+    )
+
+
+# ===========================================================================================
+# TURN MEMORY TOOL MODELS
+# ===========================================================================================
+class TurnDetail(BaseModel):
+    """Stored details of a previous conversation turn."""
+
+    turn_id: str = Field(description="Unique identifier of the conversation turn.")
+    turn_index: int | None = Field(
+        default=None,
+        ge=1,
+        description="Optional chronological turn number within the thread.",
+    )
+    user_query: str | None = Field(
+        default=None,
+        description="User message from that turn.",
+    )
+    assistant_answer: str | None = Field(
+        default=None,
+        description="Assistant response produced in that turn.",
+    )
+    summary: str | None = Field(
+        default=None,
+        description="Compact summary of that turn if stored.",
+    )
+
+
+class InspectPrevTurnsResponse(BaseModel):
+    """Result of inspecting specific previous turns within a conversation thread."""
+
+    thread_id: str = Field(description="Conversation thread ID queried.")
+    turns: list[TurnDetail] = Field(
+        default_factory=list,
+        description="Retrieved turn records for matching turn IDs.",
+    )
+    missing_turn_ids: list[str] = Field(
+        default_factory=list,
+        description="Requested turn IDs not found in memory.",
     )

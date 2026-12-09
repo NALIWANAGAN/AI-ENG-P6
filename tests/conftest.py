@@ -18,6 +18,7 @@ import clients.embedder_client as embedder_module
 import clients.openai_client as openai_module
 import clients.postgres_client as postgres_module
 import clients.qdrant_client as qdrant_module
+import clients.redis_client as redis_module
 import clients.s3_client as s3_module
 from core.settings import settings
 
@@ -296,3 +297,30 @@ def mock_duckdb_client(
         yield conn
     finally:
         conn.close()
+
+
+@pytest.fixture
+def mock_redis_client(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """Unit test fixture: replaces the module-level AsyncRedis singleton with an in-memory mock."""
+    store: dict[str, str] = {}
+
+    async def _get(key: str) -> str | None:
+        return store.get(key)
+
+    async def _set(key: str, value: str, *args, **kwargs) -> bool:
+        store[key] = value
+        return True
+
+    async def _mget(keys: list[str]) -> list[str | None]:
+        return [store.get(k) for k in keys]
+
+    client = SimpleNamespace(
+        store=store,
+        get=AsyncMock(side_effect=_get),
+        set=AsyncMock(side_effect=_set),
+        mget=AsyncMock(side_effect=_mget),
+        ping=AsyncMock(return_value=True),
+        aclose=AsyncMock(return_value=None),
+    )
+    monkeypatch.setattr(redis_module, "_redis_client", client)
+    return client

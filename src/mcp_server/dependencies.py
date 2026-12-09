@@ -48,6 +48,21 @@ async def get_db_session() -> AsyncIterator[AsyncSession]:
 
 
 @asynccontextmanager
+async def get_optional_db_session() -> AsyncIterator[AsyncSession | None]:
+    """Yield a Postgres session when initialized, or None for offline/non-tabular hydration."""
+    factory = postgres_session()
+    if factory is None:
+        yield None
+        return
+    async with factory() as session:
+        try:
+            yield session
+        except Exception:
+            await session.rollback()
+            raise
+
+
+@asynccontextmanager
 async def get_duckdb_conn() -> AsyncIterator[duckdb.DuckDBPyConnection]:
     """Provide a per-call read-only DuckDB cursor backed by the shared DuckDB singleton."""
     conn = duckdb_client()
@@ -67,24 +82,26 @@ async def get_duckdb_conn() -> AsyncIterator[duckdb.DuckDBPyConnection]:
         cursor.close()
 
 
-def get_redis_client() -> AsyncRedis:
-    """Return the initialized shared AsyncRedis client."""
+@asynccontextmanager
+async def get_redis_client() -> AsyncIterator[AsyncRedis]:
+    """Yield the initialized shared AsyncRedis client without entering its own context manager."""
     client = redis_client()
     if client is None:
         raise RuntimeError(
             "Redis client is not initialized. Call init_redis_client() first."
         )
-    return client
+    yield client
 
 
-def get_qdrant_client() -> AsyncQdrantClient:
-    """Return the initialized shared AsyncQdrantClient."""
+@asynccontextmanager
+async def get_qdrant_client() -> AsyncIterator[AsyncQdrantClient]:
+    """Yield the initialized shared AsyncQdrantClient without entering its own context manager."""
     client = qdrant_client()
     if client is None:
         raise RuntimeError(
             "Qdrant client is not initialized. Call init_qdrant_client() first."
         )
-    return client
+    yield client
 
 
 def get_tool_request_scope() -> ToolRequestScope | None:
@@ -130,20 +147,23 @@ def get_s3_service() -> S3StorageService:
     return S3StorageService()
 
 
-def get_document_retriever() -> "DocumentRetriever":
+@asynccontextmanager
+async def get_document_retriever() -> AsyncIterator["DocumentRetriever"]:
     """Shared Hybrid DocumentRetriever (avoids reloading FastEmbed BM25 per call)."""
     from rag.retriever.document_retriever import DocumentRetriever
 
-    return DocumentRetriever()
+    yield DocumentRetriever()
 
 
-def get_document_reranker() -> "DocumentReranker":
+@asynccontextmanager
+async def get_document_reranker() -> AsyncIterator["DocumentReranker"]:
     """Shared Two-Anchor calibrated DocumentReranker."""
     from rag.retriever.document_reranker import DocumentReranker
 
-    return DocumentReranker()
+    yield DocumentReranker()
 
 
-def get_vlm_client() -> AsyncOpenAI:
+@asynccontextmanager
+async def get_vlm_client() -> AsyncIterator[AsyncOpenAI]:
     """Shared OpenAI-compatible async client used for VLM image inspection."""
-    return model_client
+    yield model_client

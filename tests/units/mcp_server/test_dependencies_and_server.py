@@ -67,16 +67,19 @@ class TestDependencies:
             async with deps.get_duckdb_conn():
                 pass
 
-    def test_uninitialized_redis_and_qdrant_raise(
+    @pytest.mark.anyio
+    async def test_uninitialized_redis_and_qdrant_raise(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(deps, "redis_client", lambda: None)
         monkeypatch.setattr(deps, "qdrant_client", lambda: None)
 
         with pytest.raises(RuntimeError, match="Redis client"):
-            deps.get_redis_client()
+            async with deps.get_redis_client():
+                pass
         with pytest.raises(RuntimeError, match="Qdrant client"):
-            deps.get_qdrant_client()
+            async with deps.get_qdrant_client():
+                pass
 
 
 class TestFastMCPServerAndDI:
